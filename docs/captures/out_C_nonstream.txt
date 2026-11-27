@@ -1,0 +1,19 @@
+HTTP/1.1 200 OK
+Server: nginx
+Date: Thu, 26 Nov 2026 07:28:16 GMT
+Content-Type: application/json; charset=utf-8
+Transfer-Encoding: chunked
+Connection: keep-alive
+Vary: Accept-Encoding
+strict-transport-security: max-age=31536000; includeSubDomains
+vary: Accept-Encoding
+x-envoy-upstream-service-time: 1811
+x-modelverse-request-id: 68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c
+x-trace-id: 68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c
+x-request-id: 1316132c-1936-94ec-af95-8556b034f3a9
+x-cors-version: 1.0.0
+req-cost-time: 1811
+req-arrive-time: 1795678094490
+resp-start-time: 1795678096302
+
+{"choices":[{"finish_reason":"length","index":0,"message":{"content":"","reasoning_content":"我们需要回答用户中文：“你好，请用一句话介绍你自己”。要求一句话介绍自己。需要简洁。作为AI助手。需要一句话。可以：“你好，我是由深度求索公司创造的AI助手，可以帮你解答问题、处理信息并提供","role":"assistant"}}],"created":1795678095,"id":"68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c","model":"deepseek-v4.1-flash","object":"chat.completion","u_trace_id":"68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c","usage":{"completion_tokens":50,"completion_tokens_details":{"reasoning_tokens":50},"prompt_tokens":37,"prompt_tokens_details":{"cached_tokens":0},"total_tokens":87}}

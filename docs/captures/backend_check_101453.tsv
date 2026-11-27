@@ -1,0 +1,46 @@
+10:14:53	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:54	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:54	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:55	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:55	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:56	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:56	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:56	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:57	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:57	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:56	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash	modelverse_hdr=1	application/json; charset=utf-8
+10:14:56	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:57	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:57	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:57	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:59	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:14:59	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:00	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:01	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash	modelverse_hdr=1	application/json; charset=utf-8
+10:15:01	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:02	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:03	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:03	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:04	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:05	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:05	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:06	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash	modelverse_hdr=1	text/event-stream;charset=utf-8
+10:15:07	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:07	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:08	deepseek-v4.1-flash/stream=true	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	text/event-stream
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:08	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:09	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:09	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:09	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash	modelverse_hdr=1	application/json; charset=utf-8
+10:15:10	deepseek-v4.1-flash/stream=false	200	deepseek-v4.1-flash	modelverse_hdr=1	application/json; charset=utf-8
+10:15:10	DeepSeek-V4.1-Flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:11	deepseek-v4.1-flash-1017/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:11	DeepSeek-V4.1-Flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:12	deepseek-v4.1-flash-1017/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:12	DeepSeek-V4.1-Flash/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json
+10:15:13	deepseek-v4.1-flash-1017/stream=false	200	deepseek-v4.1-flash-1017	modelverse_hdr=0	application/json

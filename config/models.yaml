@@ -1,0 +1,13 @@
+# Models exposed by the gateway.
+#
+#   id             public model id clients send in "model" (matched case-insensitively)
+#   upstream_model model name sent to the upstream; defaults to id. Only when it differs
+#                  (ignoring case) is the request body's "model" rewritten.
+#   upstream_url   upstream chat/completions endpoint (docs/UPSTREAM_NOTES.md §1)
+#
+# Note (docs/DECISIONS.md D-019): the upstream may answer with a different model than the one
+# requested (e.g. deepseek-v4.1-flash-1017); the log field upstream_model_reported records it.
+models:
+  - id: deepseek-v4.1-flash
+    upstream_model: deepseek-v4.1-flash
+    upstream_url: https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions
