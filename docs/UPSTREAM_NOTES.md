@@ -201,11 +201,9 @@ data: [DONE]
 
 ### 形态分布统计（2026-11-27）
 
-- [实测] 负责人报告：对同一地址、`model=deepseek-v4.1-flash` 发出 50 次请求，**约 9 成**响应为 `deepseek-v4.1-flash-1017`（形态二：没有 `x-modelverse-request-id`，`id` 为 `chatcmpl-…`），**约 1 成**为 `deepseek-v4.1-flash`（形态一）。
-- [实测] 显式请求 `deepseek-v4.1-flash-1017` 或大小写不同的写法（如 `DeepSeek-V4.1-Flash`）都会被接受，并返回 `-1017`。
-- [实测] 附带的记录文件 `backend_check_101453.tsv` 共 46 行：
-  - 请求 `deepseek-v4.1-flash` 40 次：形态二 35 次（87.5%，非流式 26 次、流式 9 次），形态一 5 次（12.5%，非流式 4 次、流式 1 次）；
-  - 请求 `DeepSeek-V4.1-Flash` 3 次、`deepseek-v4.1-flash-1017` 3 次：全部为形态二。
+- [实测] 来源：`docs/captures/backend_check_101453.tsv`，同一地址共 46 次请求：
+  - 请求 `deepseek-v4.1-flash` 40 次：**35 次（87.5%）**返回 `deepseek-v4.1-flash-1017`（形态二，非流式 26 次、流式 9 次），**5 次（12.5%）**返回原名 `deepseek-v4.1-flash`（形态一，非流式 4 次、流式 1 次）；
+  - 显式请求 `deepseek-v4.1-flash-1017` 3 次、大小写不同的 `DeepSeek-V4.1-Flash` 3 次：都被接受，全部返回 `-1017`；
   - 形态一响应都带 `x-modelverse-request-id`，形态二响应都不带。
 - [待确认] 两种形态按哪个模型计费、单价是否相同（`-1017` 在第 8 节价格表中是"企业版 / 闲时"）；用量明细接口里的 `inferenceName` 是哪一个（E1）；形态二的 `x-request-id` 能否在明细接口按 `requestId` 查到。
 

@@ -60,7 +60,7 @@
 
 ### D-012 响应体透传 — 已定（阶段 1），需在对外上线前决定
 按 PRD 第 13 节默认处理，响应体原样透传，包括 `sla_metrics`、`u_trace_id`、`prefill_time`、`system_fingerprint`。
-**注意：** `u_trace_id` 与 `x-modelverse-request-id` 的值相同；抓包 out_C 进一步表明，**非流式响应体的 `id` 也等于上游请求 ID**。透传响应体等于把上游请求 ID 返回给了客户，与 AGENTS.md "上游请求 ID 只写账本和日志"相冲突。（2026-11-27：形态二的响应体 `id` 为 `chatcmpl-…`，与 `x-request-id` 不同，也没有 `u_trace_id`；但形态一仍占约 1 成，问题依旧存在。）阶段 1 按 PRD 执行；对外上线前需要决定是否剔除这些字段。
+**注意：** `u_trace_id` 与 `x-modelverse-request-id` 的值相同；抓包 out_C 进一步表明，**非流式响应体的 `id` 也等于上游请求 ID**。透传响应体等于把上游请求 ID 返回给了客户，与 AGENTS.md "上游请求 ID 只写账本和日志"相冲突。（2026-11-27：形态二的响应体 `id` 为 `chatcmpl-…`，与 `x-request-id` 不同，也没有 `u_trace_id`；但形态一仍会出现（实测 40 次中 5 次，12.5%），问题依旧存在。）阶段 1 按 PRD 执行；对外上线前需要决定是否剔除这些字段。
 
 ### D-013 阶段 1 未做的限制 — 已定
 不重试、不做并发闸门（阶段 2）。httpx 连接池默认上限 100 个连接，大于上游 40 并发，阶段 1 不能依赖它限流。
@@ -91,8 +91,11 @@ E4a 实测（UPSTREAM_NOTES 的 E4 区块）：system 在 user 之后、system �
 网关对 `messages` 不做任何校验或改写，原样透传；如果上游哪天开始拒绝，返回的 400 由错误转换处理。
 
 ### D-019 上游存在两种响应形态，网关不得假设单一形态 — 已定
-2026-11-27 负责人对同一地址（`zhenze-huhehaote`）以 `model=deepseek-v4.1-flash` 发出 50 次请求：约 9 成响应的 `model` 为 `deepseek-v4.1-flash-1017`（没有 `x-modelverse-request-id`，`id` 为 `chatcmpl-…`），约 1 成为 `deepseek-v4.1-flash`。显式请求 `deepseek-v4.1-flash-1017`，以及大小写不同的写法，都被接受并返回 `-1017`。
-附带的 `backend_check_101453.tsv` 实际为 46 行，其中请求 `deepseek-v4.1-flash` 的 40 次为 35 : 5（87.5% : 12.5%），详见 UPSTREAM_NOTES 的"两种响应形态对比"。
+2026-11-27 负责人对同一地址（`zhenze-huhehaote`）做了 46 次请求，记录在 `docs/captures/backend_check_101453.tsv`，以该文件为准：
+- 请求 `model=deepseek-v4.1-flash` 共 40 次：35 次（87.5%）响应的 `model` 为 `deepseek-v4.1-flash-1017`（没有 `x-modelverse-request-id`，`id` 为 `chatcmpl-…`），5 次（12.5%）为原名 `deepseek-v4.1-flash`；
+- 显式请求 `deepseek-v4.1-flash-1017` 3 次、大小写不同的 `DeepSeek-V4.1-Flash` 3 次，都被接受，并且全部返回 `-1017`。
+
+详见 UPSTREAM_NOTES 的"两种响应形态对比"。
 网关的对应处理：
 - **usage**：流式持续记录最近一个带 usage 的块（形态二只有最后那个 `choices: []` 的块带 usage），绝不累加。
 - **缓存命中**：先取 `prompt_cache_hit_tokens`，其次 `prompt_tokens_details.cached_tokens`，都没有记 0（此前缺失时记 null）。
