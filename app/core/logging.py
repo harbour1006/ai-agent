@@ -63,6 +63,8 @@ class AccessLog:
 
     request_id: str
     stream: bool = False
+    customer_id: str | None = None
+    key_id: str | None = None
     requested_model: str | None = None  # "model" sent by the client (public id)
     upstream_model: str | None = None  # model name we sent upstream (config upstream_model)
     upstream_model_reported: str | None = None  # "model" in the upstream response
@@ -75,6 +77,8 @@ class AccessLog:
     upstream_status: int | None = None
     latency_ms: int | None = None
     ttfb_ms: int | None = None
+    queue_wait_ms: int | None = None
+    gate_outcome: str | None = None  # "passed" | "queued" | "timeout"; None if never reached
     finish_reason: str | None = None
     usage: dict[str, int | None] | None = None
     # "completed" | "client_disconnected" | "upstream_stream_error" | "upstream_idle_timeout"

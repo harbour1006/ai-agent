@@ -110,20 +110,32 @@ def test_request_forwarded_byte_for_byte_with_upstream_key(
     assert gateway.gateway_key.encode() not in recorded.body
 
 
-def test_missing_and_wrong_gateway_key(gateway: Gateway, fake_upstream: FakeUpstream) -> None:
+def test_missing_wrong_and_malformed_keys_get_identical_401(
+    gateway: Gateway, fake_upstream: FakeUpstream, db
+) -> None:
     url = f"{gateway.url}/v1/chat/completions"
-    missing = httpx.post(url, json=chat_body())
-    error = assert_openai_error(missing, 401)
-    assert error["code"] == "missing_api_key"
-    assert "x-request-id" in missing.headers
+    revoked = db.issue_key()
+    db.revoke(revoked.key_id)
+    disabled = db.issue_key()
+    db.run(lambda repo: repo.set_customer_status(disabled.customer_id, enabled=False))
 
-    wrong = httpx.post(url, json=chat_body(), headers={"Authorization": "Bearer nope"})
-    assert assert_openai_error(wrong, 401)["code"] == "invalid_api_key"
-
-    basic = httpx.post(
-        url, json=chat_body(), headers={"Authorization": f"Basic {gateway.gateway_key}"}
-    )
-    assert_openai_error(basic, 401)
+    attempts = {
+        "missing": {},
+        "unknown": {"Authorization": "Bearer gw-unknownunknownunknownunknown12"},
+        "garbage": {"Authorization": "Bearer nope"},
+        "basic_scheme": {"Authorization": f"Basic {gateway.gateway_key}"},
+        "empty_bearer": {"Authorization": "Bearer"},
+        "revoked": {"Authorization": f"Bearer {revoked.plaintext}"},
+        "customer_disabled": {"Authorization": f"Bearer {disabled.plaintext}"},
+    }
+    bodies = set()
+    for name, headers in attempts.items():
+        response = httpx.post(url, json=chat_body(), headers=headers)
+        error = assert_openai_error(response, 401)
+        assert error["code"] == "invalid_api_key", name
+        assert "x-request-id" in response.headers
+        bodies.add(response.content)
+    assert len(bodies) == 1  # no hint about which case it was
     assert fake_upstream.state.requests == []
 
 

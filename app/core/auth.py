@@ -1,28 +1,70 @@
-"""Temporary single gateway key (stage 1 only, local/intranet development).
+"""Customer API key authentication (STAGE-2-TASKS.md T2.3).
 
-Replaced by virtual keys in stage 2.
+- Looked up by SHA-256 hash on every request, no cache: revocation is immediate.
+- Missing, malformed, unknown, revoked keys and disabled customers all get the same 401.
+- api_keys.last_used_at is written at most once per interval per key.
 """
 
 import hmac
+import logging
+import time
+import uuid
+from collections.abc import Callable
 
-from pydantic import SecretStr
 from starlette.datastructures import Headers
 
 from app.core.errors import GatewayError
+from app.core.keys import hash_key
+from app.db.repo import Principal, Repository
+
+logger = logging.getLogger("gateway.auth")
 
 
-def check_gateway_key(headers: Headers, expected: SecretStr) -> None:
+def invalid_api_key() -> GatewayError:
+    return GatewayError(
+        401,
+        "Incorrect API key provided. Provide a valid key as 'Authorization: Bearer <API_KEY>'.",
+        "invalid_request_error",
+        "invalid_api_key",
+    )
+
+
+def bearer_token(headers: Headers) -> str:
     scheme, _, token = headers.get("authorization", "").partition(" ")
-    token = token.strip()
-    if scheme.lower() != "bearer" or not token:
-        raise GatewayError(
-            401,
-            "You didn't provide an API key. Provide it in the Authorization header "
-            "(Authorization: Bearer <API_KEY>).",
-            "invalid_request_error",
-            "missing_api_key",
-        )
-    if not hmac.compare_digest(token.encode(), expected.get_secret_value().encode()):
-        raise GatewayError(
-            401, "Incorrect API key provided.", "invalid_request_error", "invalid_api_key"
-        )
+    return token.strip() if scheme.lower() == "bearer" else ""
+
+
+class Authenticator:
+    def __init__(
+        self,
+        repo: Repository,
+        last_used_interval: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._repo = repo
+        self._interval = last_used_interval
+        self._clock = clock
+        self._last_touch: dict[uuid.UUID, float] = {}
+
+    async def authenticate(self, headers: Headers) -> Principal:
+        token = bearer_token(headers)
+        # Hash even empty / malformed tokens so every failure takes the same path.
+        digest = hash_key(token)
+        principal = await self._repo.find_principal(digest) if token else None
+        if principal is None or not hmac.compare_digest(principal.key_hash, digest):
+            raise invalid_api_key()
+        await self._touch(principal.key_id)
+        return principal
+
+    async def _touch(self, key_id: uuid.UUID) -> None:
+        now = self._clock()
+        last = self._last_touch.get(key_id)
+        if last is not None and now - last < self._interval:
+            return
+        self._last_touch[key_id] = now
+        try:
+            await self._repo.touch_last_used(key_id)
+        except Exception as exc:  # bookkeeping only: never fail the request
+            logger.warning(
+                "last_used_update_failed", extra={"fields": {"exc_type": type(exc).__name__}}
+            )

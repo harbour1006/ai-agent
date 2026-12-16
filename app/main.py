@@ -12,11 +12,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import chat, health
+from app.api import chat, health, models
 from app.config import Settings, get_settings
+from app.core.alerts import Alerter
+from app.core.auth import Authenticator
 from app.core.errors import GatewayError, error_response
+from app.core.gate import ConcurrencyGate, InMemoryConcurrencyGate, KeyConcurrencyLimiter
 from app.core.logging import configure_logging
 from app.core.proxy import ProxyContext
+from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
+from app.db.repo import Repository
+from app.db.session import create_engine, create_session_factory
 from app.upstream.base import ModelRouter
 
 REQUEST_ID_HEADER = "x-request-id"
@@ -46,16 +52,38 @@ class RequestIdMiddleware:
 _STATUS_CODES = {404: "not_found", 405: "method_not_allowed"}
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    rate_limiter: RateLimiter | None = None,
+    gate: ConcurrencyGate | None = None,
+) -> FastAPI:
+    """``rate_limiter`` / ``gate`` replace the in-memory defaults (tests inject clocks)."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
         configure_logging()
+        engine = create_engine(resolved.database_url.get_secret_value())
+        repo = Repository(create_session_factory(engine))
         async with httpx.AsyncClient() as client:
+            alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
             app.state.proxy = ProxyContext(
-                settings=resolved, client=client, router=ModelRouter(resolved.models or [])
+                settings=resolved,
+                client=client,
+                router=ModelRouter(resolved.models or []),
+                repo=repo,
+                authenticator=Authenticator(repo, resolved.last_used_update_interval_seconds),
+                rate_limiter=rate_limiter or SlidingWindowRateLimiter(),
+                gate=gate or InMemoryConcurrencyGate(),
+                key_limiter=KeyConcurrencyLimiter(),
+                alerter=alerter,
             )
-            yield
+            try:
+                yield
+            finally:
+                await alerter.aclose()
+                await engine.dispose()
 
     app = FastAPI(
         title="Model Gateway", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None
@@ -63,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
     app.include_router(health.router)
     app.include_router(chat.router)
+    app.include_router(models.router)
 
     @app.exception_handler(GatewayError)
     async def handle_gateway_error(_: Request, exc: GatewayError) -> JSONResponse:

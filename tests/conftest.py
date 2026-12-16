@@ -1,17 +1,28 @@
+import asyncio
+import concurrent.futures
 import json
 import logging
 import os
 import secrets
 import time
-from collections.abc import Callable, Iterator
+import uuid
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from alembic import command
+from alembic.config import Config as AlembicConfig
+from sqlalchemy import delete, make_url, text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import ModelConfig, Settings
 from app.core.logging import JsonFormatter
+from app.db.models import ApiKey, Customer
+from app.db.repo import Repository
+from app.db.session import create_engine, create_session_factory
 from app.main import create_app
 from tests.fake_upstream.app import SCENARIOS, FakeUpstreamState, create_fake_upstream
 from tests.servers import ServerThread, unused_port
@@ -63,23 +74,169 @@ def _reset_fake_upstream(fake_upstream: FakeUpstream) -> None:
     fake_upstream.state.reset()
 
 
+# --- Database -------------------------------------------------------------------------------
+# TEST_DATABASE_URL selects a real PostgreSQL (e.g. the docker-compose one); the database named in
+# the URL is dropped and recreated. Without it, a temporary SQLite file is used (see DECISIONS).
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _migrate(url: str) -> None:
+    config = AlembicConfig(str(ROOT / "alembic.ini"))
+    config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+    config.attributes["configure_logging"] = False
+    command.upgrade(config, "head")
+
+
+async def _recreate_postgres_database(url: str) -> None:
+    target = make_url(url)
+    admin = create_async_engine(
+        target.set(database="postgres"), isolation_level="AUTOCOMMIT", pool_pre_ping=True
+    )
+    async with admin.connect() as conn:
+        await conn.execute(text(f'DROP DATABASE IF EXISTS "{target.database}" WITH (FORCE)'))
+        await conn.execute(text(f'CREATE DATABASE "{target.database}"'))
+    await admin.dispose()
+
+
+@pytest.fixture(scope="session")
+def database_url(tmp_path_factory: pytest.TempPathFactory) -> str:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if url:
+        asyncio.run(_recreate_postgres_database(url))
+    else:
+        url = f"sqlite+aiosqlite:///{tmp_path_factory.mktemp('db') / 'gateway.sqlite3'}"
+    _migrate(url)
+    return url
+
+
+def run_db[T](url: str, fn: Callable[[Repository], Awaitable[T]]) -> T:
+    """Run ``fn(repo)`` on a short-lived engine (tests are sync; the gateway has its own)."""
+
+    async def main() -> T:
+        engine = create_engine(url)
+        try:
+            return await fn(Repository(create_session_factory(engine)))
+        finally:
+            await engine.dispose()
+
+    # A fresh thread: works from sync tests and from inside a running (async test) loop.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, main()).result()
+
+
+@dataclass(frozen=True)
+class IssuedKey:
+    plaintext: str
+    key_id: uuid.UUID
+    customer_id: uuid.UUID
+
+
+class Db:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+    def run[T](self, fn: Callable[[Repository], Awaitable[T]]) -> T:
+        return run_db(self.url, fn)
+
+    def create_customer(self, name: str = "test-customer") -> uuid.UUID:
+        return self.run(lambda repo: repo.create_customer(name)).id
+
+    def issue_key(
+        self,
+        customer_id: uuid.UUID | None = None,
+        models: list[str] | None = None,
+        rpm: int = 10_000,
+        concurrency: int = 1_000,
+    ) -> IssuedKey:
+        customer_id = customer_id or self.create_customer()
+        key, plaintext = self.run(
+            lambda repo: repo.issue_key(
+                customer_id, "test-key", ["*"] if models is None else models, rpm, concurrency
+            )
+        )
+        return IssuedKey(plaintext, key.id, customer_id)
+
+    def revoke(self, key_id: uuid.UUID) -> None:
+        self.run(lambda repo: repo.revoke_key(key_id))
+
+    def dump_text(self) -> str:
+        """Every row of every table as text (to prove plaintext keys are never stored)."""
+
+        async def dump(repo: Repository) -> str:
+            async with repo._sessions() as session:
+                rows = []
+                for table in (Customer.__table__, ApiKey.__table__):
+                    result = await session.execute(table.select())
+                    rows += [repr(tuple(r)) for r in result]
+            return "\n".join(rows)
+
+        return self.run(dump)
+
+
+@pytest.fixture
+def db(database_url: str) -> Db:
+    async def clean(repo: Repository) -> None:
+        async with repo._sessions.begin() as session:
+            await session.execute(delete(ApiKey))
+            await session.execute(delete(Customer))
+
+    run_db(database_url, clean)
+    return Db(database_url)
+
+
+# --- Gateway ----------------------------------------------------------------------------------
+
+
 @dataclass
 class Gateway:
     url: str
     settings: Settings
+    server: ServerThread
+    key: IssuedKey  # default key: customer "test-customer", all models, generous limits
 
     @property
     def gateway_key(self) -> str:
-        return self.settings.gateway_api_key.get_secret_value()
+        return self.key.plaintext
 
     @property
     def upstream_key(self) -> str:
-        return self.settings.upstream_api_key.get_secret_value()
+        return self.settings.upstream_keys()["default"].get_secret_value()
 
-    def client(self, **kwargs: Any) -> httpx.Client:
+    @property
+    def proxy(self) -> Any:
+        return self.server.app.state.proxy
+
+    def client(self, api_key: str | None = None, **kwargs: Any) -> httpx.Client:
         kwargs.setdefault("timeout", 10)
         return httpx.Client(
-            base_url=self.url, headers={"Authorization": f"Bearer {self.gateway_key}"}, **kwargs
+            base_url=self.url,
+            headers={"Authorization": f"Bearer {api_key or self.gateway_key}"},
+            **kwargs,
+        )
+
+    def async_client(self, api_key: str | None = None, **kwargs: Any) -> httpx.AsyncClient:
+        kwargs.setdefault("timeout", 30)
+        return httpx.AsyncClient(
+            base_url=self.url,
+            headers={"Authorization": f"Bearer {api_key or self.gateway_key}"},
+            **kwargs,
+        )
+
+    def gate_stats(self, model: str = "deepseek-v4.1-flash") -> Any:
+        route = self.proxy.router.resolve(model)
+        return self.proxy.gate.stats(route.gate_key)
+
+    def wait_idle(self, model: str, timeout: float = 5.0) -> None:
+        """Wait until no slot is held, nobody queues and no key has requests in flight."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            stats = self.gate_stats(model)
+            if stats.in_use == 0 and stats.waiting == 0 and not self.proxy.key_limiter._counts:
+                return
+            time.sleep(0.02)
+        raise AssertionError(
+            f"gateway not idle: {self.gate_stats(model)}, keys={self.proxy.key_limiter._counts}"
         )
 
 
@@ -97,11 +254,11 @@ def make_models(fake_url: str) -> list[ModelConfig]:
     return models
 
 
-def make_settings(fake_url: str, **overrides: Any) -> Settings:
+def make_settings(fake_url: str, database_url: str, **overrides: Any) -> Settings:
     values: dict[str, Any] = {
-        # Random per run: these are throwaway test values, and tests assert they never leak.
+        # Random per run: a throwaway test value, and tests assert it never leaks.
         "upstream_api_key": f"upstream-test-{secrets.token_hex(12)}",
-        "gateway_api_key": f"gateway-test-{secrets.token_hex(12)}",
+        "database_url": database_url,
         "models": make_models(fake_url),
     }
     values.update(overrides)
@@ -109,14 +266,15 @@ def make_settings(fake_url: str, **overrides: Any) -> Settings:
 
 
 @pytest.fixture
-def gateway_factory(fake_upstream: FakeUpstream) -> Iterator[Callable[..., Gateway]]:
+def gateway_factory(fake_upstream: FakeUpstream, db: Db) -> Iterator[Callable[..., Gateway]]:
     servers: list[ServerThread] = []
 
-    def factory(**overrides: Any) -> Gateway:
-        settings = make_settings(fake_upstream.url, **overrides)
-        server = ServerThread(create_app(settings)).start()
+    def factory(*, rate_limiter: Any = None, gate: Any = None, **overrides: Any) -> Gateway:
+        settings = make_settings(fake_upstream.url, db.url, **overrides)
+        app = create_app(settings, rate_limiter=rate_limiter, gate=gate)
+        server = ServerThread(app).start()
         servers.append(server)
-        return Gateway(server.url, settings)
+        return Gateway(server.url, settings, server, db.issue_key())
 
     yield factory
     for server in servers:

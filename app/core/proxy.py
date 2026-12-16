@@ -1,4 +1,7 @@
-"""Transparent relay of POST /v1/chat/completions to the upstream (STAGE-1-TASKS.md T1.3).
+"""Relay of POST /v1/chat/completions to the upstream (STAGE-1 T1.3, STAGE-2 T2.3 to T2.7).
+
+Admission, in order: API key -> model route -> key whitelist -> key RPM -> key concurrency ->
+upstream concurrency gate (fair queue). Whatever is acquired is released on every path.
 
 - The request body is forwarded byte-for-byte; it is parsed only to read ``model`` and ``stream``.
 - Successful responses are relayed unchanged; streams are relayed chunk by chunk, never buffered.
@@ -18,17 +21,33 @@ from starlette.requests import Request
 from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from app.config import Settings
+from app.config import ModelConfig, Settings
+from app.core.alerts import ALERT_TAGS, Alerter
+from app.core.auth import Authenticator, invalid_api_key
 from app.core.errors import (
     GatewayError,
+    concurrency_limit_exceeded,
+    error_body,
     error_response,
     map_upstream_error,
+    model_not_allowed,
     parse_upstream_error,
+    rate_limit_exceeded,
+    server_busy,
     upstream_connection_error,
     upstream_timeout_error,
 )
+from app.core.gate import (
+    Admission,
+    ConcurrencyGate,
+    GateSlot,
+    GateTimeout,
+    KeyConcurrencyLimiter,
+)
 from app.core.logging import AccessLog, redact_text
+from app.core.ratelimit import RateLimiter
 from app.core.usage import CompletionInfo, SSEUsageTracker, info_from_json_body
+from app.db.repo import Principal, Repository
 from app.upstream.base import ModelRouter
 from app.upstream.moma import build_upstream_headers, upstream_request_ids
 
@@ -41,6 +60,12 @@ class ProxyContext:
     settings: Settings
     client: httpx.AsyncClient
     router: ModelRouter
+    repo: Repository
+    authenticator: Authenticator
+    rate_limiter: RateLimiter
+    gate: ConcurrencyGate
+    key_limiter: KeyConcurrencyLimiter
+    alerter: Alerter
 
 
 def _ms_since(start: float) -> int:
@@ -94,7 +119,13 @@ async def handle_chat_completions(request: Request, ctx: ProxyContext) -> Respon
     start = time.monotonic()
     log = AccessLog(request_id=request.state.request_id)
     try:
-        return await _handle(request, ctx, log, start)
+        try:
+            principal = await ctx.authenticator.authenticate(request.headers)
+        except GatewayError as exc:
+            return _reject(log, start, exc)
+        log.customer_id = str(principal.customer_id)
+        log.key_id = str(principal.key_id)
+        return await _handle(request, ctx, log, start, principal)
     except Exception:
         log.status = 500
         log.outcome = "gateway_error"
@@ -104,7 +135,9 @@ async def handle_chat_completions(request: Request, ctx: ProxyContext) -> Respon
         return error_response(500, "Internal server error.", "api_error", "internal_error")
 
 
-async def _handle(request: Request, ctx: ProxyContext, log: AccessLog, start: float) -> Response:
+async def _handle(
+    request: Request, ctx: ProxyContext, log: AccessLog, start: float, principal: Principal
+) -> Response:
     body = await request.body()
     try:
         payload = json.loads(body)
@@ -145,18 +178,80 @@ async def _handle(request: Request, ctx: ProxyContext, log: AccessLog, start: fl
             ),
         )
 
+    if not principal.allows(route.id):
+        return _reject(log, start, model_not_allowed(model))
+    decision = ctx.rate_limiter.hit(principal.key_id, principal.rpm_limit)
+    if not decision.allowed:
+        return _reject(log, start, rate_limit_exceeded(decision.retry_after_seconds))
+    if not ctx.key_limiter.try_acquire(principal.key_id, principal.concurrency_limit):
+        return _reject(log, start, concurrency_limit_exceeded())
+
     log.upstream_model = model
     if route.upstream_model.lower() != model.lower():
         # Public id differs from the upstream name: the only case where the body is rewritten.
         payload["model"] = route.upstream_model
         body = json.dumps(payload, ensure_ascii=False).encode()
         log.upstream_model = route.upstream_model
-    url = route.upstream_url
 
-    headers = build_upstream_headers(ctx.settings.upstream_api_key, request.headers)
+    admission = Admission(ctx.key_limiter, principal.key_id)
+    handed_off = False
+    try:
+        response = await _admit_and_forward(
+            request, ctx, log, start, principal, route, admission, body, stream
+        )
+        # A relayed stream owns the admission from here on and releases it when it ends.
+        handed_off = isinstance(response, _RelayResponse)
+        return response
+    finally:
+        if not handed_off:
+            admission.release()
+
+
+async def _admit_and_forward(
+    request: Request,
+    ctx: ProxyContext,
+    log: AccessLog,
+    start: float,
+    principal: Principal,
+    route: ModelConfig,
+    admission: Admission,
+    body: bytes,
+    stream: bool,
+) -> Response:
+    settings = ctx.settings
+    capacity = route.max_concurrency or settings.gate_default_concurrency
+    queue_start = time.monotonic()
+
+    async def acquire() -> GateSlot:
+        return await ctx.gate.acquire(
+            route.gate_key, capacity, principal.customer_id, settings.queue_timeout_seconds
+        )
+
+    try:
+        # Watch the client while queued: if it leaves, its place in the queue is given up.
+        slot, disconnected = await _run_until_disconnect(request.receive, acquire)
+    except GateTimeout:
+        log.queue_wait_ms = _ms_since(queue_start)
+        log.gate_outcome = "timeout"
+        return _reject(
+            log, start, server_busy(settings.server_busy_retry_after_seconds), logging.WARNING
+        )
+    log.queue_wait_ms = _ms_since(queue_start)
+    if slot is not None:
+        admission.slot = slot
+    if disconnected or slot is None:
+        return _client_disconnected(log, start)
+    log.gate_outcome = "queued" if slot.waited else "passed"
+    # The key may have been revoked while we were queued: check again before forwarding.
+    if slot.waited and not await ctx.repo.is_key_usable(principal.key_id):
+        return _reject(log, start, invalid_api_key())
+
+    headers = build_upstream_headers(
+        settings.upstream_keys()[route.upstream_account], request.headers
+    )
     if stream:
-        return await _stream(request, ctx, log, start, url, body, headers)
-    return await _non_stream(request, ctx, log, start, url, body, headers)
+        return await _stream(request, ctx, log, start, route.upstream_url, body, headers, admission)
+    return await _non_stream(request, ctx, log, start, route.upstream_url, body, headers)
 
 
 async def _non_stream(
@@ -222,6 +317,7 @@ async def _stream(
     url: str,
     body: bytes,
     headers: dict[str, str],
+    admission: Admission,
 ) -> Response:
     settings = ctx.settings
     # No total timeout for streams; the read timeout bounds the idle time between two chunks.
@@ -260,18 +356,34 @@ async def _stream(
         return _upstream_error(ctx, log, start, response.status_code, error_body)
 
     log.status = response.status_code
-    return _RelayResponse(_StreamRelay(response, log, start))
+    return _RelayResponse(_StreamRelay(response, log, start, admission))
+
+
+# Appended when the upstream stream fails after output has started (STAGE-2-TASKS.md): the status
+# line is already sent, so the error travels as an OpenAI-style event, followed by [DONE].
+_STREAM_ERRORS = {
+    "upstream_idle_timeout": ("The upstream model service stopped responding.", "upstream_timeout"),
+    "upstream_stream_error": ("The upstream stream was interrupted.", "upstream_stream_error"),
+    "upstream_stream_incomplete": (
+        "The upstream stream ended unexpectedly.",
+        "upstream_stream_error",
+    ),
+}
 
 
 class _StreamRelay:
     """Relays upstream SSE bytes and observes usage on the side."""
 
-    def __init__(self, upstream: httpx.Response, log: AccessLog, start: float) -> None:
+    def __init__(
+        self, upstream: httpx.Response, log: AccessLog, start: float, admission: Admission
+    ) -> None:
         self.upstream = upstream
         self.log = log
         self.start = start
+        self.admission = admission
         self.tracker = SSEUsageTracker(log.request_id)
         self.outcome: str | None = None  # stays None if the client went away mid-stream
+        self._tail = b""  # last bytes relayed, to start the error event on a fresh line
         self._finalized = False
 
     async def iter_bytes(self) -> AsyncIterator[bytes]:
@@ -280,14 +392,27 @@ class _StreamRelay:
                 if self.log.ttfb_ms is None:
                     self.log.ttfb_ms = _ms_since(self.start)
                 self.tracker.feed(chunk)
+                self._tail = (self._tail + chunk)[-2:]
                 yield chunk
         except httpx.TimeoutException:
-            # Status line already sent: we can only end the stream and log.
             self.outcome = "upstream_idle_timeout"
         except httpx.HTTPError:
             self.outcome = "upstream_stream_error"
         else:
             self.outcome = "completed" if self.tracker.done else "upstream_stream_incomplete"
+        if self.outcome != "completed":
+            yield self._error_tail(self.outcome)
+
+    def _error_tail(self, outcome: str) -> bytes:
+        message, code = _STREAM_ERRORS[outcome]
+        event = json.dumps(error_body(message, "api_error", code), separators=(",", ":"))
+        if not self._tail or self._tail.endswith(b"\n\n"):
+            prefix = b""
+        elif self._tail.endswith(b"\n"):
+            prefix = b"\n"
+        else:
+            prefix = b"\n\n"  # the upstream broke off mid-event
+        return prefix + f"data: {event}\n\ndata: [DONE]\n\n".encode()
 
     async def finalize(self) -> None:
         if self._finalized:
@@ -297,6 +422,7 @@ class _StreamRelay:
             # Closing the upstream response cancels the upstream request if it is still running.
             await self.upstream.aclose()
         finally:
+            self.admission.release()
             log = self.log
             _apply_info(log, self.tracker)
             log.outcome = self.outcome or "client_disconnected"
@@ -351,12 +477,14 @@ def _apply_info(log: AccessLog, info: CompletionInfo) -> None:
     log.finish_reason = info.finish_reason
 
 
-def _reject(log: AccessLog, start: float, error: GatewayError) -> Response:
+def _reject(
+    log: AccessLog, start: float, error: GatewayError, level: int = logging.INFO
+) -> Response:
     log.status = error.status_code
     log.outcome = "gateway_error"
     log.error = error.code
     log.latency_ms = _ms_since(start)
-    log.emit()
+    log.emit(level)
     return error.to_response()
 
 
@@ -400,4 +528,15 @@ def _upstream_error(
     log.upstream_error_body = redact_text(body.decode("utf-8", errors="replace"), max_chars)
     log.latency_ms = _ms_since(start)
     log.emit(mapping.log_level)
+    if mapping.tag in ALERT_TAGS:
+        ctx.alerter.notify(
+            mapping.tag,
+            {
+                "request_id": log.request_id,
+                "requested_model": log.requested_model,
+                "upstream_model": log.upstream_model,
+                "upstream_status": upstream_status,
+                "upstream_request_id": log.upstream_request_id,
+            },
+        )
     return mapping.error.to_response()

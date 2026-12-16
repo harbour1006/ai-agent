@@ -13,6 +13,7 @@ class ServerThread:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.bind(("127.0.0.1", 0))
         self.port = self._sock.getsockname()[1]
+        self.app = app
         config = uvicorn.Config(
             app, log_config=None, server_header=False, lifespan="on", timeout_graceful_shutdown=1
         )

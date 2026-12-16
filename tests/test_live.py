@@ -4,22 +4,29 @@ Requires UPSTREAM_API_KEY in the environment; each call asks for a handful of to
 """
 
 import os
-import secrets
 
 import openai
 import pytest
 
 from app.config import Settings
 from app.main import create_app
+from tests.conftest import _migrate, run_db
 from tests.servers import ServerThread
 
 pytestmark = pytest.mark.live
 
 
 @pytest.fixture
-def live_gateway():
-    key = f"live-{secrets.token_hex(12)}"
-    settings = Settings(gateway_api_key=key, _env_file=None)  # upstream key from the environment
+def live_gateway(tmp_path):  # noqa: ANN001, ANN201
+    url = f"sqlite+aiosqlite:///{tmp_path / 'live.sqlite3'}"
+    _migrate(url)
+
+    async def issue(repo):  # noqa: ANN001, ANN202
+        customer = await repo.create_customer("live-test")
+        return (await repo.issue_key(customer.id, "live", ["*"], 60, 5))[1]
+
+    key = run_db(url, issue)
+    settings = Settings(database_url=url, _env_file=None)  # upstream key from the environment
     server = ServerThread(create_app(settings)).start()
     yield server.url, key
     server.stop()

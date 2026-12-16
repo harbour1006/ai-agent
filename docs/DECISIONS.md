@@ -17,14 +17,13 @@
 不维护"上游内部头"黑名单，只输出我方的头：`Content-Type`、`Content-Length`（非流式）、`Cache-Control`、`X-Accel-Buffering`（流式）和 `x-request-id`。上游的 `x-request-id` 同样被丢弃，由网关自己的 ID 取代。网关 ID 格式为 `req_<32 位十六进制>`。
 生产运行建议加 `--no-server-header`，避免暴露 uvicorn 的 `server` 头。
 
-### D-004 阶段文档未列出的上游状态码 — 待确认
+### D-004 阶段文档未列出的上游状态码 — 已定（STAGE-2-TASKS.md 确认）
 - 其他 4xx（如 413、422）：保留原状态码，使用通用文案，日志 WARN。
 - 500 及其他非预期状态（含 1xx / 3xx）：对外 502，日志 WARN。
 - 连接超时（`ConnectTimeout`）归为"超时"，返回 504；连接被拒等连接失败返回 502。
 
-### D-005 流式输出开始后上游出错 — 待确认
-当前做法：干净地结束对客户端的流，不补发 `data: [DONE]`，也不插入错误事件。日志 `outcome` 记为 `upstream_stream_error`、`upstream_idle_timeout` 或 `upstream_stream_incomplete`（上游正常关闭但没有 `[DONE]`），并附上最后一块 usage。
-客户端可以通过"缺少 `[DONE]` / `finish_reason`"判断流被截断。备选方案有两种：中断连接，让 SDK 抛出异常；或发送一条 OpenAI 风格的错误事件。请负责人决定。
+### D-005 流式输出开始后上游出错 — 已定（阶段 2 起改为补发错误事件，见 D-027）
+阶段 1 的做法是：干净地结束流，不补 `[DONE]`。阶段 2 按 STAGE-2-TASKS.md 改为补发一条错误事件和 `[DONE]`，详见 D-027。日志 `outcome` 仍记为 `upstream_stream_error`、`upstream_idle_timeout` 或 `upstream_stream_incomplete`，并附上最后一块 usage。
 
 ### D-006 流式请求在输出前出错 — 已定
 上游对流式请求返回非 2xx 时，尚未向客户端输出任何内容。网关读取错误体后，按非流式同样的规则转换，状态码可以正常修改。
@@ -62,8 +61,8 @@
 按 PRD 第 13 节默认处理，响应体原样透传，包括 `sla_metrics`、`u_trace_id`、`prefill_time`、`system_fingerprint`。
 **注意：** `u_trace_id` 与 `x-modelverse-request-id` 的值相同；抓包 out_C 进一步表明，**非流式响应体的 `id` 也等于上游请求 ID**。透传响应体等于把上游请求 ID 返回给了客户，与 AGENTS.md "上游请求 ID 只写账本和日志"相冲突。（2026-11-27：形态二的响应体 `id` 为 `chatcmpl-…`，与 `x-request-id` 不同，也没有 `u_trace_id`；但形态一仍会出现（实测 40 次中 5 次，12.5%），问题依旧存在。）阶段 1 按 PRD 执行；对外上线前需要决定是否剔除这些字段。
 
-### D-013 阶段 1 未做的限制 — 已定
-不重试、不做并发闸门（阶段 2）。httpx 连接池默认上限 100 个连接，大于上游 40 并发，阶段 1 不能依赖它限流。
+### D-013 重试与连接池 — 已定
+不重试。并发闸门已在阶段 2 实现（D-024）。httpx 连接池默认上限 100 个连接，不承担限流职责。注意：如果以后配置的多个闸门容量之和超过 100，等待连接池的请求会在 `CONNECT_TIMEOUT` 后以 504 失败，届时需要调大连接池。
 
 ### D-014 测试运行方式 — 已定
 假上游和网关都在测试进程内以真实 uvicorn 监听本地随机端口，以便真实检验流式不缓冲、客户端断开和上游取消。测试用的 Key 每次运行随机生成，测试会断言它们不出现在响应和日志中。
@@ -119,3 +118,87 @@ E4a 实测（UPSTREAM_NOTES 的 E4 区块）：system 在 user 之后、system �
 ### D-022 测试不经过本机 HTTP 代理 — 已定
 2026-11-27 起，开发环境设置了 `HTTP(S)_PROXY`，而 `NO_PROXY` 中的 `127.*` 写法 httpx 不认，测试流量因此被代理转发（代理还会加上 `connection: close`）。`tests/conftest.py` 现在在 `NO_PROXY` 前面加上 `127.0.0.1,localhost`，只对测试进程生效。其他主机仍走代理，因此 live 测试依然可以通过代理访问真实上游。
 生产环境的网关照常遵循 `HTTPS_PROXY` 等环境变量（httpx 默认行为）。
+
+## 阶段 2（2026-11-27）
+
+STAGE-2-TASKS.md 中"已决定的事项"表按原样执行，不再逐条重复：
+- 单实例、内存实现，限流和闸门都写成接口；
+- PostgreSQL + SQLAlchemy + Alembic；
+- Key 格式；
+- 默认 RPM 60、并发 5；
+- 闸门默认 32，排队超时 30 秒；
+- 流式中途出错补发错误事件；
+- 非预期状态码的处理；
+- 告警：ERROR 日志 + 可选 Webhook；
+- 不使用子账号；
+- 响应体继续透传。
+
+以下是实现中的具体决定，其中负责人确认计划时未提出异议的默认做法标为"已定（默认）"。
+
+### D-023 准入顺序与错误码 — 已定
+- **准入顺序**：Key 鉴权 → 模型路由（404 `model_not_found`）→ 白名单（403 `model_not_allowed`）→ RPM（429 `rate_limit_exceeded`）→ Key 并发（429 `concurrency_limit_exceeded`）→ 上游闸门（排队超时 429 `server_busy`）。任何一步不通过都不转发。
+- **401**：缺失、格式错误、未知、已吊销、客户已停用，一律返回同一个 401 `invalid_api_key`，响应体逐字节相同（有测试）。阶段 1 的 `missing_api_key` 和临时 `GATEWAY_API_KEY` 已删除。
+- **429 的 `type`** 都是 `rate_limit_error`，便于 OpenAI SDK 统一抛出 `RateLimitError`；由 `code` 区分原因。客户自身的限制是 `rate_limit_exceeded` / `concurrency_limit_exceeded`，我方繁忙是 `server_busy`，上游限流是 `upstream_rate_limited`。上游 429 若命中配额关键词，仍按 D-021 转为 503。
+- **`Retry-After`**：`rate_limit_exceeded` 取窗口内最早一次请求离开窗口所需的秒数（向上取整）；`server_busy` 取 `SERVER_BUSY_RETRY_AFTER_SECONDS`（默认 5）；`concurrency_limit_exceeded` 为 1。
+- **文案**：错误消息仍用英文，与阶段 1 一致。`rate_limit_exceeded` 的消息明确写出 "requests-per-minute limit"（即"调用频率超过限制"），以便与上游限流区分。
+
+### D-024 并发闸门与排队 — 已定
+- **维度**：`upstream_account : (gate_group 或 upstream_model 的小写)`。`gate_group` 可选，用于让几个模型共用一个闸门。
+  - 背景：大部分请求实际由 `-1017` 处理（D-019），上游的 40 并发按哪个模型名统计尚不清楚。
+  - 默认：按我们发出的 `upstream_model` 计数。
+- **容量**：每个模型可用 `max_concurrency` 覆盖，否则取 `GATE_DEFAULT_CONCURRENCY=32`。
+- **不允许插队**：有人排队时，释放出的槽位直接交给下一个等待者，新来的请求不能抢占。
+- **排队顺序**：等待者按客户分组，客户之间轮流取，同一客户内先进先出。
+- **超时与取消**：排队超时或被取消（客户端断开）时，请求离开队列。如果在那一刻刚好交到槽位，就把槽位转交给下一个人，不会泄漏（有专门测试）。
+- **客户端在排队时断开**：网关能检测到并让出队列位置。
+- **释放**：每个请求持有一个 `Admission` 对象，包含 Key 并发计数和闸门槽位，`release()` 可重复调用、只生效一次。
+  - 非流式：在处理函数的 `finally` 里释放。
+  - 流式：交给响应对象，在它带屏蔽的收尾逻辑里释放。正常结束、客户端断开、上游断流、空闲超时、异常都会经过这里。
+- **调小容量**：配置改小时，先收缩再服务排队者。
+
+### D-025 Key 级并发与吊销 — 已定（默认）
+- **超过 Key 自身并发上限**：直接返回 429 `concurrency_limit_exceeded`，不排队。排队只用于上游闸门已满的情况。计数包括持有槽位和正在排队的请求。
+- **吊销**：每次请求都按哈希查库，不缓存，因此立即生效。排过队的请求在转发前再查一次，期间被吊销的返回 401，且不转发（有测试）。已经在进行中的请求不中断。
+- **`last_used_at`**：每个 Key 最多每 60 秒写一次（`LAST_USED_UPDATE_INTERVAL_SECONDS`），写入失败只记 WARN，不影响请求。
+- **白名单**：`allowed_models` 为空表示不允许任何模型，`*` 表示所有已配置的模型，比较不区分大小写。gwctl 签发时必须给出至少一项。
+- **RPM 计数**：凡是通过鉴权和白名单的请求都计入（包括之后排队超时或上游出错的）；被 RPM 拒绝的请求本身不计入。
+
+### D-026 数据层 — 已定
+- **主键**：UUID。
+- **字段类型**：时间用 `timestamptz`（UTC）；`allowed_models` 在 PostgreSQL 上用 `text[]`。
+- **约束**：`status`、`rpm_limit > 0`、`concurrency_limit > 0` 都有 CHECK 约束；`key_hash` 有唯一索引。
+- **迁移**：放在 `app/db/migrations`（Alembic，异步），从 `DATABASE_URL` 读取地址。测试会在 PostgreSQL 上检查模型与迁移没有偏差（`alembic check`），并做一次 downgrade / upgrade 往返。
+- **本地数据库**：`docker-compose.yml` 只启动一个 PostgreSQL 16 供开发和测试，绑定在 `127.0.0.1:55432`，其中的密码是本地一次性值，不是真实凭据。不包含网关的部署。
+- **测试数据库**：设置了 `TEST_DATABASE_URL` 时在真实 PostgreSQL 上运行（推荐，本阶段已通过）；否则用临时 SQLite。两者差异：
+  - SQLite 上 `allowed_models` 存为 JSON；
+  - SQLite 不保留时区；
+  - SQLite 上跳过偏差检查；
+  - SQLite 并发语义不同（但本阶段的计数都在内存里，不依赖数据库并发）。
+- **gwctl**：只需要 `DATABASE_URL`，不需要上游 Key。
+
+### D-027 流式中途出错的错误事件 — 已定
+- **触发情况**：上游断流、空闲超时，以及上游正常关闭但没有发 `[DONE]`。
+- **做法**：在已转发的上游字节之后，追加 `data: {"error":{"message","type":"api_error","code"}}` 和 `data: [DONE]`。如果上游是在某个事件中间断开的，先补两个换行，结束那个残缺的事件，再开始我们的事件。
+- **`code` 取值**：空闲超时为 `upstream_timeout`，其他为 `upstream_stream_error`。
+- **客户端已断开时**：不追加。
+- 这是网关在上游 SSE 数据之外唯一会追加的内容。
+
+### D-028 告警 — 已定
+- **触发标记**：`upstream_account_issue`、`upstream_quota_exhausted`、`upstream_config_error`。
+- **ERROR 日志**：每次都写一条（logger `gateway.alert`）。
+- **Webhook**：配置了 `ALERT_WEBHOOK_URL` 时，在后台推送企业微信机器人的 `text` 消息。
+  - 不阻塞请求，超时 5 秒，失败只记 WARN（只记异常类型，因为异常信息里可能带有 URL）。
+  - 同一类标记 `ALERT_DEDUP_SECONDS`（默认 300 秒）内最多推送一次。
+  - 消息只含标记、请求 ID、模型名、上游状态码和上游请求 ID，不含任何上游原文。
+  - URL 按密钥处理，不进日志；`ALERT_WEBHOOK_URL=`（空值）表示关闭。
+- 具体通道由负责人以后决定。
+
+### D-029 多个上游账号的配置 — 已定
+- `UPSTREAM_API_KEY` 是 `default` 账号的 Key；其他账号用 `UPSTREAM_API_KEYS`（JSON 对象）配置，由 `models.yaml` 的 `upstream_account` 引用。
+- 启动时检查：每个模型引用的账号都必须配置了 Key。
+- 目前只配置一个账号，不做账号间的选择或切换。
+
+### D-030 测试环境 — 已定
+- **Docker 权限**：Docker Desktop 的 WSL 集成已开启（2026-11-27），但当前登录会话还没有生效 docker 组权限，需要用 `sg docker -c "docker compose up -d"` 或重新登录。
+- **测试的数据库辅助**：在独立线程里运行自己的事件循环，因为异步测试里已经有一个正在运行的循环。
+- **live 测试**：在临时 SQLite 里迁移、签发一个 Key 后，再访问真实上游。

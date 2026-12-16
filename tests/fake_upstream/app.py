@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 
 from fastapi import FastAPI, Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from tests.fixtures import upstream as fx
 
@@ -24,6 +25,9 @@ STREAM_SCENARIOS = (
     "bad_usage_stream",  # malformed chunks in the middle
     "slow_response",  # non-stream response that takes too long
     "no_request_ids",  # non-stream response without x-modelverse-request-id / x-request-id
+    "hold_stream",  # first chunk, then waits until the test releases it (state.hold)
+    "steady_stream",  # a short stream with small delays (concurrency tests)
+    "abort_mid_event",  # one event and half of the next, then the connection breaks
 )
 # Real captures are replayed byte-for-byte (tests/fixtures/captured).
 SCENARIOS = STREAM_SCENARIOS + tuple(fx.CAPTURES) + fx.ERROR_SCENARIOS
@@ -43,17 +47,56 @@ class FakeUpstreamState:
     finished: threading.Event = field(default_factory=threading.Event)
     cancelled: threading.Event = field(default_factory=threading.Event)
     gate: threading.Event = field(default_factory=threading.Event)
+    hold: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
     chunk_delay: float = 0.05
     slow_seconds: float = 5.0
+    # Requests currently being served, and the maximum seen (concurrency gate tests).
+    in_flight: int = 0
+    max_in_flight: int = 0
+    webhooks: list[dict] = field(default_factory=list)
 
     def reset(self) -> None:
         self.requests.clear()
         for event in (self.started, self.finished, self.cancelled, self.gate):
             event.clear()
+        self.hold = threading.Semaphore(0)
+        self.chunk_delay = 0.05
+        self.slow_seconds = 5.0
+        self.in_flight = self.max_in_flight = 0
+        self.webhooks.clear()
+
+    def bodies(self) -> list[dict]:
+        return [json.loads(r.body) for r in self.requests if r.body]
+
+
+class _InFlightCounter:
+    """Pure ASGI: counts chat requests from start until the response is sent or aborted."""
+
+    def __init__(self, app: ASGIApp, state: FakeUpstreamState) -> None:
+        self.app = app
+        self.state = state
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or not scope["path"].endswith("/chat/completions"):
+            await self.app(scope, receive, send)
+            return
+        self.state.in_flight += 1
+        self.state.max_in_flight = max(self.state.max_in_flight, self.state.in_flight)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            self.state.in_flight -= 1
 
 
 def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
     app = FastAPI()
+
+    app.add_middleware(_InFlightCounter, state=state)
+
+    @app.post("/webhook")
+    async def webhook(request: Request) -> Response:
+        state.webhooks.append(json.loads(await request.body()))
+        return JSONResponse({"errcode": 0, "errmsg": "ok"})
 
     # Content types are set through the headers so they match the captures exactly
     # (Starlette would otherwise normalise them).
@@ -145,6 +188,30 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
                 raise ConnectionAbortedError("fake upstream aborts the stream")
 
             return sse(tracked(aborting()))
+
+        if scenario == "hold_stream":
+            parts = fx.stream_bytes(fx.stream_chunks())
+
+            async def held() -> AsyncIterator[bytes]:
+                yield parts[0]
+                await asyncio.to_thread(state.hold.acquire, True, 20)
+                for part in parts[1:]:
+                    yield part
+
+            return sse(tracked(held()))
+
+        if scenario == "steady_stream":
+            parts = fx.stream_bytes(fx.stream_chunks())
+            return sse(tracked(from_list(parts, state.chunk_delay)))
+
+        if scenario == "abort_mid_event":
+            parts = fx.stream_bytes(fx.stream_chunks())
+
+            async def broken() -> AsyncIterator[bytes]:
+                yield parts[0] + parts[1][:20]
+                raise ConnectionAbortedError("fake upstream aborts mid-event")
+
+            return sse(tracked(broken()))
 
         if scenario == "idle_stream":
             parts = fx.stream_bytes(fx.stream_chunks())

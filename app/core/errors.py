@@ -27,21 +27,38 @@ def scrub_message(message: str) -> str:
 
 
 class GatewayError(Exception):
-    def __init__(self, status_code: int, message: str, type_: str, code: str | None) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        message: str,
+        type_: str,
+        code: str | None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
         self.type = type_
         self.code = code
+        self.headers = headers
 
     def to_response(self) -> JSONResponse:
-        return error_response(self.status_code, self.message, self.type, self.code)
+        return error_response(self.status_code, self.message, self.type, self.code, self.headers)
 
 
-def error_response(status_code: int, message: str, type_: str, code: str | None) -> JSONResponse:
+def error_body(message: str, type_: str, code: str | None) -> dict:
+    return {"error": {"message": scrub_message(message), "type": type_, "code": code}}
+
+
+def error_response(
+    status_code: int,
+    message: str,
+    type_: str,
+    code: str | None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
     return JSONResponse(
-        status_code=status_code,
-        content={"error": {"message": scrub_message(message), "type": type_, "code": code}},
+        status_code=status_code, content=error_body(message, type_, code), headers=headers
     )
 
 
@@ -224,4 +241,48 @@ def upstream_connection_error() -> GatewayError:
 def upstream_timeout_error() -> GatewayError:
     return GatewayError(
         504, "The upstream model service timed out.", "api_error", "upstream_timeout"
+    )
+
+
+# --- Gateway-side admission errors (STAGE-2-TASKS.md T2.4 to T2.6) ----------------------------
+
+
+def model_not_allowed(model: str) -> GatewayError:
+    return GatewayError(
+        403,
+        f"This API key is not allowed to use the model `{model[:200]}`.",
+        "invalid_request_error",
+        "model_not_allowed",
+    )
+
+
+def rate_limit_exceeded(retry_after: int) -> GatewayError:
+    return GatewayError(
+        429,
+        "Request rate limit exceeded: this API key has reached its requests-per-minute limit. "
+        f"Please retry after {retry_after} seconds.",
+        "rate_limit_error",
+        "rate_limit_exceeded",
+        {"Retry-After": str(retry_after)},
+    )
+
+
+def concurrency_limit_exceeded() -> GatewayError:
+    return GatewayError(
+        429,
+        "Concurrency limit exceeded: this API key already has the maximum number of requests "
+        "in progress.",
+        "rate_limit_error",
+        "concurrency_limit_exceeded",
+        {"Retry-After": "1"},
+    )
+
+
+def server_busy(retry_after: int) -> GatewayError:
+    return GatewayError(
+        429,
+        "The service is busy and the request could not be scheduled in time. Please retry later.",
+        "rate_limit_error",
+        "server_busy",
+        {"Retry-After": str(retry_after)},
     )

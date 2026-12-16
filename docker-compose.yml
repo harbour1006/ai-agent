@@ -1,0 +1,21 @@
+# Local development / test database only (stage 2). Not an application deployment.
+# Bound to 127.0.0.1; the password below is a local throwaway, not a real credential.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gateway
+      POSTGRES_PASSWORD: gateway-dev
+      POSTGRES_DB: gateway
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gateway -d gateway"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pgdata:

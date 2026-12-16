@@ -138,7 +138,10 @@ def test_upstream_abort_mid_stream_ends_stream_and_logs(
     ):
         raw = response.read()
     assert response.status_code == 200
-    assert raw == b"".join(parts[:3])
+    # Upstream bytes unchanged, then our error event and [DONE] (STAGE-2-TASKS.md).
+    upstream_part = b"".join(parts[:3])
+    assert raw.startswith(upstream_part)
+    assert_error_tail(raw[len(upstream_part) :], "upstream_stream_error")
     _, log = access_logs.wait(response.headers["x-request-id"])
     assert log["outcome"] == "upstream_stream_error"
     assert log["usage"] is not None
@@ -157,7 +160,9 @@ def test_stream_idle_timeout(
         ) as response,
     ):
         raw = response.read()
-    assert raw == fx.stream_bytes(fx.stream_chunks())[0]
+    first = fx.stream_bytes(fx.stream_chunks())[0]
+    assert raw.startswith(first)
+    assert_error_tail(raw[len(first) :], "upstream_timeout")
     _, log = access_logs.wait(response.headers["x-request-id"])
     assert log["outcome"] == "upstream_idle_timeout"
     assert fake_upstream.state.cancelled.wait(5)
@@ -195,3 +200,34 @@ def test_stream_chunks_parse_like_upstream(gateway: Gateway) -> None:
     ):
         data = sse_data_lines(response.read())
     assert [json.loads(d) for d in data[:-1]] == fx.stream_chunks()
+
+
+def assert_error_tail(tail: bytes, code: str) -> None:
+    """The gateway appends exactly one OpenAI-style error event and [DONE] to a failed stream."""
+    assert tail.endswith(b"\n\ndata: [DONE]\n\n"), tail
+    events = [e for e in tail.split(b"\n\n") if e.strip()]
+    assert len(events) == 2 and events[0].startswith(b"data: {")
+    error = json.loads(events[0][len(b"data: ") :])["error"]
+    assert error["code"] == code and error["type"] == "api_error" and error["message"]
+
+
+def test_abort_mid_event_error_starts_on_a_fresh_event(
+    gateway: Gateway, access_logs: AccessLogs
+) -> None:
+    parts = fx.stream_bytes(fx.stream_chunks())
+    with (
+        gateway.client() as client,
+        client.stream(
+            "POST",
+            "/v1/chat/completions",
+            json=chat_body(model="fake-abort_mid_event", stream=True),
+        ) as response,
+    ):
+        raw = response.read()
+    upstream_part = parts[0] + parts[1][:20]
+    assert raw.startswith(upstream_part)
+    # The broken partial event is terminated before ours begins.
+    assert raw[len(upstream_part) :].startswith(b"\n\ndata: {")
+    assert_error_tail(raw[len(upstream_part) + 2 :], "upstream_stream_error")
+    _, log = access_logs.wait(response.headers["x-request-id"])
+    assert log["outcome"] == "upstream_stream_error"
