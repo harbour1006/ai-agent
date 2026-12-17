@@ -1,5 +1,6 @@
 """Gateway configuration: environment variables (or a local .env file) plus config/models.yaml."""
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Self
@@ -30,6 +31,15 @@ class ModelConfig(BaseModel):
     id: str
     upstream_model: str = ""  # empty -> same as id
     upstream_url: str
+    # Prices in yuan per million tokens, all required (STAGE-3-TASKS.md T3.1). price_* is what
+    # the customer pays, cost_* what the upstream charges us (PRD §7.5). Read as Decimal, never
+    # float: write them as strings in YAML ("0.04") or as plain numbers.
+    price_input: Decimal = Field(ge=0)
+    price_cached: Decimal = Field(ge=0)
+    price_output: Decimal = Field(ge=0)
+    cost_input: Decimal = Field(ge=0)
+    cost_cached: Decimal = Field(ge=0)
+    cost_output: Decimal = Field(ge=0)
     # Which upstream key serves this model (Settings.upstream_api_keys).
     upstream_account: str = DEFAULT_UPSTREAM_ACCOUNT
     # Upstream concurrency gate: models with the same gate_group (default: upstream_model, case
@@ -37,6 +47,20 @@ class ModelConfig(BaseModel):
     # Settings.gate_default_concurrency.
     gate_group: str = ""
     max_concurrency: int | None = Field(default=None, ge=1)
+
+    @field_validator(
+        "price_input",
+        "price_cached",
+        "price_output",
+        "cost_input",
+        "cost_cached",
+        "cost_output",
+        mode="before",
+    )
+    @classmethod
+    def _decimal_from_text(cls, value: object) -> object:
+        # YAML numbers arrive as float; go through str so 0.04 stays exactly 0.04.
+        return str(value) if isinstance(value, float) else value
 
     @property
     def gate_key(self) -> str:
@@ -50,7 +74,8 @@ class ModelConfig(BaseModel):
 
 
 def load_models(path: Path) -> list[ModelConfig]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    # BaseLoader: every scalar stays a string, so prices are never parsed as float.
+    data = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}
     models = [ModelConfig.model_validate(item) for item in data.get("models") or []]
     ids = [m.id.lower() for m in models]
     duplicates = sorted({i for i in ids if ids.count(i) > 1})
@@ -106,6 +131,11 @@ class Settings(DatabaseSettings):
 
     # api_keys.last_used_at is written at most once per interval per key.
     last_used_update_interval_seconds: float = 60.0
+
+    # Usage estimation when the upstream gives no usage (STAGE-3-TASKS.md): tokens per character,
+    # rounded down. Deliberately low: better to under-charge than over-charge.
+    estimate_cjk_tokens_per_char: Decimal = Decimal("0.5")
+    estimate_other_tokens_per_char: Decimal = Decimal("0.25")
 
     # Optional alert webhook (WeCom robot format). The URL embeds a token: secret.
     alert_webhook_url: SecretStr | None = None

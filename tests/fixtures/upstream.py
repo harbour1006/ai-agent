@@ -453,3 +453,57 @@ def error_body(name: str) -> tuple[int, bytes]:
 
 
 ERROR_SCENARIOS = tuple(_ERRORS)
+
+
+# --- Expected gateway rewrite (STAGE-3-TASKS.md T3.5), written independently of app code ------
+
+UPSTREAM_ONLY_FIELDS = ("u_trace_id", "sla_metrics", "system_fingerprint")
+
+
+def completion_id_for(gateway_request_id: str) -> str:
+    """The gateway's x-request-id is "req_<hex>"; the rewritten body id is "chatcmpl-<hex>"."""
+    assert gateway_request_id.startswith("req_")
+    return "chatcmpl-" + gateway_request_id[len("req_") :]
+
+
+def expected_object(obj: dict[str, Any], gateway_request_id: str, model: str) -> dict[str, Any]:
+    out = dict(obj)
+    out["id"] = completion_id_for(gateway_request_id)
+    out["model"] = model
+    for name in UPSTREAM_ONLY_FIELDS:
+        out.pop(name, None)
+    return out
+
+
+def _compact(obj: Any) -> bytes:
+    return json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def expected_body(upstream_body: bytes, gateway_request_id: str, model: str) -> bytes:
+    return _compact(expected_object(json.loads(upstream_body), gateway_request_id, model))
+
+
+def expected_stream(upstream_events: bytes, gateway_request_id: str, model: str) -> bytes:
+    """Upstream SSE bytes (whole "data: ...\\n\\n" events) -> what the client must receive."""
+    out = []
+    for event in upstream_events.split(b"\n\n"):
+        if not event:
+            continue
+        assert event.startswith(b"data: ")
+        payload = event[len(b"data: ") :]
+        if payload == b"[DONE]":
+            out.append(b"data: [DONE]\n\n")
+        else:
+            obj = expected_object(json.loads(payload), gateway_request_id, model)
+            out.append(b"data: " + _compact(obj) + b"\n\n")
+    return b"".join(out)
+
+
+def assert_no_upstream_traces(raw: bytes | str, upstream_ids: list[str]) -> None:
+    """No upstream ids, no -1017 suffix, no upstream-only fields in what the client got."""
+    text = raw.decode() if isinstance(raw, bytes) else raw
+    for value in upstream_ids:
+        assert value not in text, value
+    assert "-1017" not in text
+    for name in UPSTREAM_ONLY_FIELDS:
+        assert f'"{name}"' not in text, name

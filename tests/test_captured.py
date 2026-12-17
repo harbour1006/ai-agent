@@ -10,8 +10,9 @@ The fake upstream sends the captured bytes and headers unchanged.
 import openai
 import pytest
 
+from app.config import ModelConfig
 from app.core.usage import SSEUsageTracker, info_from_json_body
-from tests.conftest import AccessLogs, Gateway, chat_body
+from tests.conftest import TEST_PRICES, AccessLogs, Gateway, chat_body
 from tests.fixtures import upstream as fx
 from tests.test_proxy import assert_no_upstream_headers
 
@@ -25,6 +26,11 @@ def _assert_log_matches_capture(log: dict, name: str) -> None:
     assert log["upstream_body_id"] == cap.body_id
     assert log["upstream_model_reported"] == cap.model
     assert log["response_model"] == cap.model
+
+
+def _upstream_ids(name: str) -> list[str]:
+    cap = fx.CAPTURES[name]
+    return [cap.upstream_request_id, cap.header_request_id, cap.body_id]
 
 
 @pytest.mark.parametrize("name", fx.CAPTURED_STREAMS)
@@ -57,7 +63,7 @@ def test_captured_nonstream_usage(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", fx.CAPTURED_STREAMS)
-def test_captured_stream_relayed_byte_for_byte(
+def test_captured_stream_relayed_rewritten(
     name: str, gateway: Gateway, access_logs: AccessLogs
 ) -> None:
     with (
@@ -68,7 +74,9 @@ def test_captured_stream_relayed_byte_for_byte(
     ):
         raw = response.read()
     assert response.status_code == 200
-    assert raw == fx.captured_body(name)
+    rid = response.headers["x-request-id"]
+    assert raw == fx.expected_stream(fx.captured_body(name), rid, f"fake-{name}")
+    fx.assert_no_upstream_traces(raw, _upstream_ids(name))
     # Exactly the upstream value (no "; charset=utf-8" appended for the new shape).
     assert response.headers["content-type"] == fx.CAPTURES[name].headers["content-type"]
     assert_no_upstream_headers(response)
@@ -81,13 +89,15 @@ def test_captured_stream_relayed_byte_for_byte(
 
 
 @pytest.mark.parametrize("name", fx.CAPTURED_NONSTREAMS)
-def test_captured_nonstream_relayed_byte_for_byte(
+def test_captured_nonstream_relayed_rewritten(
     name: str, gateway: Gateway, access_logs: AccessLogs
 ) -> None:
     with gateway.client() as client:
         response = client.post("/v1/chat/completions", json=chat_body(model=f"fake-{name}"))
     assert response.status_code == 200
-    assert response.content == fx.captured_body(name)
+    rid = response.headers["x-request-id"]
+    assert response.content == fx.expected_body(fx.captured_body(name), rid, f"fake-{name}")
+    fx.assert_no_upstream_traces(response.content, _upstream_ids(name))
     assert response.headers["content-type"] == fx.CAPTURES[name].headers["content-type"]
     assert_no_upstream_headers(response)
     for value in response.headers.values():
@@ -118,3 +128,33 @@ def test_sdk_reads_captured_stream(name: str, gateway: Gateway) -> None:
     assert finish == [fx.CAPTURES[name].finish_reason]
     usages = [c.usage for c in chunks if c.usage is not None]
     assert usages[-1].completion_tokens == fx.CAPTURES[name].usage["completion_tokens"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_reported_1017_model_is_replaced_by_requested_name(
+    stream: bool, gateway_factory, fake_upstream, access_logs: AccessLogs
+) -> None:
+    """Shape 2 answers "deepseek-v4.1-flash-1017"; the client sees the name it asked for."""
+    name = "captured_stream_d" if stream else "captured_nonstream_e"
+    url = f"{fake_upstream.url}/{name}/v1/chat/completions"
+    gateway = gateway_factory(
+        models=[ModelConfig(id="deepseek-v4.1-flash", upstream_url=url, **TEST_PRICES)]
+    )
+    client = openai.OpenAI(base_url=f"{gateway.url}/v1", api_key=gateway.gateway_key, max_retries=0)
+    kwargs = {"model": "deepseek-v4.1-flash", "messages": [{"role": "user", "content": "hi"}]}
+    if stream:
+        raw = client.chat.completions.with_raw_response.create(**kwargs, stream=True)
+        chunks = list(raw.parse())
+        models = {c.model for c in chunks}
+        ids = {c.id for c in chunks}
+    else:
+        raw = client.chat.completions.with_raw_response.create(**kwargs)
+        completion = raw.parse()
+        models, ids = {completion.model}, {completion.id}
+    rid = raw.headers["x-request-id"]
+    assert models == {"deepseek-v4.1-flash"}
+    assert ids == {fx.completion_id_for(rid)}
+    _, log = access_logs.wait(rid)
+    # The log keeps the upstream originals.
+    assert log["upstream_model_reported"] == "deepseek-v4.1-flash-1017"
+    assert log["upstream_body_id"] == fx.CAPTURES[name].body_id

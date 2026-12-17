@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import ModelConfig, Settings
 from app.core.logging import JsonFormatter
-from app.db.models import ApiKey, Customer
+from app.db.models import ApiKey, Customer, UsageRecord
 from app.db.repo import Repository
 from app.db.session import create_engine, create_session_factory
 from app.main import create_app
@@ -160,13 +160,25 @@ class Db:
     def revoke(self, key_id: uuid.UUID) -> None:
         self.run(lambda repo: repo.revoke_key(key_id))
 
+    def records(self) -> list[UsageRecord]:
+        return list(self.run(lambda repo: repo.usage_records()))
+
+    def wait_records(self, count: int, timeout: float = 5.0) -> list[UsageRecord]:
+        """Records are written when a request ends, which can be after the client's response."""
+        deadline = time.monotonic() + timeout
+        while True:
+            records = self.records()
+            if len(records) >= count or time.monotonic() > deadline:
+                return records
+            time.sleep(0.02)
+
     def dump_text(self) -> str:
         """Every row of every table as text (to prove plaintext keys are never stored)."""
 
         async def dump(repo: Repository) -> str:
             async with repo._sessions() as session:
                 rows = []
-                for table in (Customer.__table__, ApiKey.__table__):
+                for table in (Customer.__table__, ApiKey.__table__, UsageRecord.__table__):
                     result = await session.execute(table.select())
                     rows += [repr(tuple(r)) for r in result]
             return "\n".join(rows)
@@ -178,6 +190,7 @@ class Db:
 def db(database_url: str) -> Db:
     async def clean(repo: Repository) -> None:
         async with repo._sessions.begin() as session:
+            await session.execute(delete(UsageRecord))
             await session.execute(delete(ApiKey))
             await session.execute(delete(Customer))
 
@@ -240,11 +253,22 @@ class Gateway:
         )
 
 
+# Same as the shipped config (STAGE-3-TASKS.md prices), as strings: never float.
+TEST_PRICES = {
+    "price_input": "2",
+    "price_cached": "0.04",
+    "price_output": "8",
+    "cost_input": "2",
+    "cost_cached": "0.04",
+    "cost_output": "8",
+}
+
+
 def make_models(fake_url: str) -> list[ModelConfig]:
     """One public model per fake scenario (model "fake-<scenario>"); id == upstream_model."""
 
     def model(model_id: str, url: str) -> ModelConfig:
-        return ModelConfig(id=model_id, upstream_url=url)
+        return ModelConfig(id=model_id, upstream_url=url, **TEST_PRICES)
 
     models = [model(f"fake-{s}", f"{fake_url}/{s}/v1/chat/completions") for s in SCENARIOS]
     models.append(model("deepseek-v4.1-flash", f"{fake_url}/ok/v1/chat/completions"))

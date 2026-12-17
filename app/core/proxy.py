@@ -1,10 +1,12 @@
-"""Relay of POST /v1/chat/completions to the upstream (STAGE-1 T1.3, STAGE-2 T2.3 to T2.7).
+"""Relay of POST /v1/chat/completions to the upstream (STAGE-1 T1.3, STAGE-2, STAGE-3).
 
 Admission, in order: API key -> model route -> key whitelist -> key RPM -> key concurrency ->
-upstream concurrency gate (fair queue). Whatever is acquired is released on every path.
+upstream concurrency gate (fair queue). Whatever is acquired is released on every path, and
+every request that reached the gate leaves exactly one usage record (app/core/metering.py).
 
 - The request body is forwarded byte-for-byte; it is parsed only to read ``model`` and ``stream``.
-- Successful responses are relayed unchanged; streams are relayed chunk by chunk, never buffered.
+- Successful responses are rewritten (app/core/rewrite.py: gateway id, requested model, upstream
+  fields removed); streams are rewritten event by event, never buffered.
 - Only our own response headers are returned (upstream headers are never copied).
 - If the client disconnects, the upstream request is cancelled.
 """
@@ -22,6 +24,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.config import ModelConfig, Settings
+from app.core import metering
 from app.core.alerts import ALERT_TAGS, Alerter
 from app.core.auth import Authenticator, invalid_api_key
 from app.core.errors import (
@@ -37,6 +40,7 @@ from app.core.errors import (
     upstream_connection_error,
     upstream_timeout_error,
 )
+from app.core.estimate import add_choice_chars, count_request_chars
 from app.core.gate import (
     Admission,
     ConcurrencyGate,
@@ -45,8 +49,10 @@ from app.core.gate import (
     KeyConcurrencyLimiter,
 )
 from app.core.logging import AccessLog, redact_text
+from app.core.metering import Meter
 from app.core.ratelimit import RateLimiter
-from app.core.usage import CompletionInfo, SSEUsageTracker, info_from_json_body
+from app.core.rewrite import RewriteError, SSERewriter, gateway_completion_id, rewrite_body
+from app.core.usage import CompletionInfo
 from app.db.repo import Principal, Repository
 from app.upstream.base import ModelRouter
 from app.upstream.moma import build_upstream_headers, upstream_request_ids
@@ -194,17 +200,30 @@ async def _handle(
         log.upstream_model = route.upstream_model
 
     admission = Admission(ctx.key_limiter, principal.key_id)
+    meter = Meter(
+        request_id=log.request_id,
+        customer_id=principal.customer_id,
+        key_id=principal.key_id,
+        model=model,
+        stream=stream,
+        route=route,
+        input_chars=count_request_chars(payload),
+    )
     handed_off = False
     try:
         response = await _admit_and_forward(
-            request, ctx, log, start, principal, route, admission, body, stream
+            request, ctx, log, start, principal, route, admission, meter, body, stream
         )
-        # A relayed stream owns the admission from here on and releases it when it ends.
+        # A relayed stream owns the admission and the meter from here on and settles both
+        # when it ends.
         handed_off = isinstance(response, _RelayResponse)
         return response
     finally:
         if not handed_off:
             admission.release()
+            # Shielded: a cancelled request (client gone) must still leave its record.
+            with anyio.CancelScope(shield=True):
+                await meter.record(ctx.settings, ctx.repo, ctx.alerter, log)
 
 
 async def _admit_and_forward(
@@ -215,6 +234,7 @@ async def _admit_and_forward(
     principal: Principal,
     route: ModelConfig,
     admission: Admission,
+    meter: Meter,
     body: bytes,
     stream: bool,
 ) -> Response:
@@ -231,6 +251,7 @@ async def _admit_and_forward(
         # Watch the client while queued: if it leaves, its place in the queue is given up.
         slot, disconnected = await _run_until_disconnect(request.receive, acquire)
     except GateTimeout:
+        meter.outcome = metering.QUEUE_TIMEOUT
         log.queue_wait_ms = _ms_since(queue_start)
         log.gate_outcome = "timeout"
         return _reject(
@@ -240,18 +261,23 @@ async def _admit_and_forward(
     if slot is not None:
         admission.slot = slot
     if disconnected or slot is None:
+        meter.outcome = metering.CLIENT_DISCONNECTED
         return _client_disconnected(log, start)
     log.gate_outcome = "queued" if slot.waited else "passed"
     # The key may have been revoked while we were queued: check again before forwarding.
     if slot.waited and not await ctx.repo.is_key_usable(principal.key_id):
+        meter.outcome = metering.KEY_REVOKED
         return _reject(log, start, invalid_api_key())
 
     headers = build_upstream_headers(
         settings.upstream_keys()[route.upstream_account], request.headers
     )
+    meter.forwarded = True
     if stream:
-        return await _stream(request, ctx, log, start, route.upstream_url, body, headers, admission)
-    return await _non_stream(request, ctx, log, start, route.upstream_url, body, headers)
+        return await _stream(
+            request, ctx, log, start, route.upstream_url, body, headers, admission, meter
+        )
+    return await _non_stream(request, ctx, log, start, route.upstream_url, body, headers, meter)
 
 
 async def _non_stream(
@@ -262,6 +288,7 @@ async def _non_stream(
     url: str,
     body: bytes,
     headers: dict[str, str],
+    meter: Meter,
 ) -> Response:
     settings = ctx.settings
     timeout = httpx.Timeout(settings.non_stream_timeout, connect=settings.connect_timeout)
@@ -281,21 +308,35 @@ async def _non_stream(
 
     try:
         result, disconnected = await _run_until_disconnect(request.receive, call)
-    except (httpx.TimeoutException, TimeoutError):
-        return _transport_failure(log, start, upstream_timeout_error())
-    except httpx.HTTPError:
-        return _transport_failure(log, start, upstream_connection_error())
+    except (httpx.TimeoutException, TimeoutError, httpx.HTTPError) as exc:
+        return _transport_failure(log, start, meter, exc)
 
     if disconnected or result is None:
+        meter.outcome = metering.CLIENT_DISCONNECTED
         return _client_disconnected(log, start)
 
     response, content = result
     log.upstream_status = response.status_code
     log.upstream_request_id, log.upstream_header_request_id = upstream_request_ids(response.headers)
     if not response.is_success:
+        meter.outcome = metering.UPSTREAM_ERROR
         return _upstream_error(ctx, log, start, response.status_code, content)
 
-    _apply_info(log, info_from_json_body(content, log.request_id))
+    def observe(obj: dict) -> None:
+        meter.info.observe(obj)
+        add_choice_chars(meter.output_chars, obj, "message")
+
+    try:
+        rewritten = rewrite_body(
+            content, gateway_completion_id(log.request_id), meter.model, observe
+        )
+    except RewriteError:
+        _apply_info(log, meter.info)
+        meter.outcome = metering.UPSTREAM_BAD_RESPONSE
+        return _bad_upstream_response(log, start, response.status_code)
+
+    _apply_info(log, meter.info)
+    meter.outcome = metering.COMPLETED
     log.status = response.status_code
     log.outcome = "completed"
     log.latency_ms = _ms_since(start)
@@ -303,7 +344,7 @@ async def _non_stream(
     # Content-Type goes in as a header, not media_type, so Starlette does not rewrite it.
     content_type = response.headers.get("content-type")
     return Response(
-        content=content,
+        content=rewritten,
         status_code=response.status_code,
         headers={"Content-Type": content_type} if content_type else None,
     )
@@ -318,6 +359,7 @@ async def _stream(
     body: bytes,
     headers: dict[str, str],
     admission: Admission,
+    meter: Meter,
 ) -> Response:
     settings = ctx.settings
     # No total timeout for streams; the read timeout bounds the idle time between two chunks.
@@ -338,25 +380,26 @@ async def _stream(
 
     try:
         result, disconnected = await _run_until_disconnect(request.receive, open_stream)
-    except httpx.TimeoutException:
-        return _transport_failure(log, start, upstream_timeout_error())
-    except httpx.HTTPError:
-        return _transport_failure(log, start, upstream_connection_error())
+    except httpx.HTTPError as exc:
+        return _transport_failure(log, start, meter, exc)
 
     if disconnected or result is None:
         if result is not None:
             with anyio.CancelScope(shield=True):
                 await result[0].aclose()
+        meter.outcome = metering.CLIENT_DISCONNECTED
         return _client_disconnected(log, start)
 
     response, error_body = result
     log.upstream_status = response.status_code
     log.upstream_request_id, log.upstream_header_request_id = upstream_request_ids(response.headers)
     if error_body is not None:
+        meter.outcome = metering.UPSTREAM_ERROR
         return _upstream_error(ctx, log, start, response.status_code, error_body)
 
     log.status = response.status_code
-    return _RelayResponse(_StreamRelay(response, log, start, admission))
+    meter.relaying = True
+    return _RelayResponse(_StreamRelay(ctx, response, log, start, admission, meter))
 
 
 # Appended when the upstream stream fails after output has started (STAGE-2-TASKS.md): the status
@@ -368,51 +411,68 @@ _STREAM_ERRORS = {
         "The upstream stream ended unexpectedly.",
         "upstream_stream_error",
     ),
+    "upstream_bad_chunk": (
+        "The upstream stream returned invalid data.",
+        "upstream_stream_error",
+    ),
 }
 
 
 class _StreamRelay:
-    """Relays upstream SSE bytes and observes usage on the side."""
+    """Relays the upstream SSE stream event by event, rewritten; observes usage on the side."""
 
     def __init__(
-        self, upstream: httpx.Response, log: AccessLog, start: float, admission: Admission
+        self,
+        ctx: ProxyContext,
+        upstream: httpx.Response,
+        log: AccessLog,
+        start: float,
+        admission: Admission,
+        meter: Meter,
     ) -> None:
+        self.ctx = ctx
         self.upstream = upstream
         self.log = log
         self.start = start
         self.admission = admission
-        self.tracker = SSEUsageTracker(log.request_id)
+        self.meter = meter
         self.outcome: str | None = None  # stays None if the client went away mid-stream
-        self._tail = b""  # last bytes relayed, to start the error event on a fresh line
         self._finalized = False
+
+        def observe(obj: dict) -> None:
+            meter.info.observe(obj)
+            add_choice_chars(meter.output_chars, obj, "delta")
+
+        self.rewriter = SSERewriter(gateway_completion_id(log.request_id), meter.model, observe)
 
     async def iter_bytes(self) -> AsyncIterator[bytes]:
         try:
             async for chunk in self.upstream.aiter_bytes():
                 if self.log.ttfb_ms is None:
                     self.log.ttfb_ms = _ms_since(self.start)
-                self.tracker.feed(chunk)
-                self._tail = (self._tail + chunk)[-2:]
-                yield chunk
+                out = self.rewriter.feed(chunk)
+                if out:
+                    yield out
+            out = self.rewriter.finish()
+            if out:
+                yield out
+        except RewriteError:
+            self.outcome = "upstream_bad_chunk"
         except httpx.TimeoutException:
             self.outcome = "upstream_idle_timeout"
         except httpx.HTTPError:
             self.outcome = "upstream_stream_error"
         else:
-            self.outcome = "completed" if self.tracker.done else "upstream_stream_incomplete"
+            self.outcome = "completed" if self.rewriter.done else "upstream_stream_incomplete"
         if self.outcome != "completed":
             yield self._error_tail(self.outcome)
 
-    def _error_tail(self, outcome: str) -> bytes:
+    @staticmethod
+    def _error_tail(outcome: str) -> bytes:
+        # Only whole events are ever sent, so the error always starts a fresh event.
         message, code = _STREAM_ERRORS[outcome]
         event = json.dumps(error_body(message, "api_error", code), separators=(",", ":"))
-        if not self._tail or self._tail.endswith(b"\n\n"):
-            prefix = b""
-        elif self._tail.endswith(b"\n"):
-            prefix = b"\n"
-        else:
-            prefix = b"\n\n"  # the upstream broke off mid-event
-        return prefix + f"data: {event}\n\ndata: [DONE]\n\n".encode()
+        return f"data: {event}\n\ndata: [DONE]\n\n".encode()
 
     async def finalize(self) -> None:
         if self._finalized:
@@ -424,7 +484,7 @@ class _StreamRelay:
         finally:
             self.admission.release()
             log = self.log
-            _apply_info(log, self.tracker)
+            _apply_info(log, self.meter.info)
             log.outcome = self.outcome or "client_disconnected"
             log.latency_ms = _ms_since(self.start)
             if log.outcome == "completed":
@@ -432,6 +492,9 @@ class _StreamRelay:
             else:
                 log.error = log.outcome
                 log.emit(logging.WARNING)
+            self.meter.outcome = log.outcome
+            ctx = self.ctx
+            await self.meter.record(ctx.settings, ctx.repo, ctx.alerter, log)
 
 
 class _RelayResponse(StreamingResponse):
@@ -488,12 +551,42 @@ def _reject(
     return error.to_response()
 
 
-def _transport_failure(log: AccessLog, start: float, error: GatewayError) -> Response:
+def _transport_failure(log: AccessLog, start: float, meter: Meter, exc: Exception) -> Response:
+    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+        # Never reached the upstream.
+        meter.forwarded = False
+        meter.outcome = metering.UPSTREAM_UNREACHABLE
+        error = (
+            upstream_timeout_error()
+            if isinstance(exc, httpx.ConnectTimeout)
+            else (upstream_connection_error())
+        )
+    elif isinstance(exc, httpx.TimeoutException | TimeoutError):
+        meter.outcome = metering.UPSTREAM_TIMEOUT
+        error = upstream_timeout_error()
+    else:
+        meter.outcome = metering.UPSTREAM_FAILED  # failed after sending: reconcile
+        error = upstream_connection_error()
     log.status = error.status_code
     log.outcome = "upstream_error"
     log.error = error.code
     log.latency_ms = _ms_since(start)
     log.emit(logging.WARNING)
+    return error.to_response()
+
+
+def _bad_upstream_response(log: AccessLog, start: float, upstream_status: int) -> Response:
+    error = GatewayError(
+        502,
+        "The upstream service returned an invalid response.",
+        "api_error",
+        "upstream_bad_response",
+    )
+    log.status = error.status_code
+    log.outcome = "upstream_error"
+    log.error = error.code
+    log.latency_ms = _ms_since(start)
+    log.emit(logging.ERROR)
     return error.to_response()
 
 

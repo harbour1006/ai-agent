@@ -10,6 +10,10 @@ Reads DATABASE_URL from the environment / .env. Examples:
     uv run python scripts/gwctl.py key list [--customer <customer_id>]
     uv run python scripts/gwctl.py key update <key_id> [--rpm N] [--concurrency N] [--models a,b]
     uv run python scripts/gwctl.py key revoke <key_id>
+    uv run python scripts/gwctl.py usage summary --customer <customer_id> \
+        --from 2026-12-01 --to 2026-12-31
+
+Dates for "usage summary" are calendar days in Beijing time (Asia/Shanghai), both inclusive.
 
 The plaintext key is printed exactly once, by "key issue", and is never stored.
 """
@@ -18,7 +22,9 @@ import argparse
 import asyncio
 import sys
 import uuid
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -71,7 +77,25 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--concurrency", type=_positive)
     update.add_argument("--models", type=_models)
     key.add_parser("revoke").add_argument("key_id", type=uuid.UUID)
+
+    usage = groups.add_parser("usage").add_subparsers(dest="action", required=True)
+    summary = usage.add_parser("summary")
+    summary.add_argument("--customer", type=uuid.UUID, required=True)
+    summary.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
+    summary.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
     return parser
+
+
+BEIJING = ZoneInfo("Asia/Shanghai")
+
+
+def beijing_day_range(date_from: date, date_to: date) -> tuple[datetime, datetime]:
+    """[date_from 00:00, date_to + 1 day 00:00) in Beijing time, as UTC datetimes."""
+    if date_to < date_from:
+        raise ValueError("--to is before --from")
+    start = datetime.combine(date_from, time.min, BEIJING)
+    end = datetime.combine(date_to + timedelta(days=1), time.min, BEIJING)
+    return start.astimezone(UTC), end.astimezone(UTC)
 
 
 def _warn_unknown_models(models: list[str] | None) -> None:
@@ -126,6 +150,19 @@ async def run(args: argparse.Namespace, repo: Repository) -> int:
         case ("key", "revoke"):
             await repo.revoke_key(args.key_id)
             print(f"key {args.key_id} revoked")
+        case ("usage", "summary"):
+            start, end = beijing_day_range(args.date_from, args.date_to)
+            s = await repo.usage_summary(args.customer, start, end)
+            print(f"customer={args.customer}  {args.date_from} .. {args.date_to} (Beijing time)")
+            print(f"requests           {s.requests}")
+            print(f"prompt_tokens      {s.prompt_tokens}")
+            print(f"cached_tokens      {s.cached_tokens}")
+            print(f"completion_tokens  {s.completion_tokens}  (includes reasoning)")
+            print(f"reasoning_tokens   {s.reasoning_tokens}")
+            print(f"amount             {s.amount} yuan")
+            print(f"cost_amount        {s.cost_amount} yuan")
+            print(f"estimated          {s.estimated}")
+            print(f"needs_reconcile    {s.needs_reconcile}")
     return 0
 
 
@@ -135,7 +172,7 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     engine = create_engine(url)
     try:
         return await run(args, Repository(create_session_factory(engine)))
-    except NotFoundError as exc:
+    except (NotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

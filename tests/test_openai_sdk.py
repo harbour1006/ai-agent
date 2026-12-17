@@ -23,7 +23,10 @@ def test_sdk_non_stream(gateway: Gateway) -> None:
     assert completion.choices[0].message.model_extra["reasoning_content"] == "".join(
         fx.REASONING_PIECES
     )
-    assert completion.model_extra["u_trace_id"] == fx.UPSTREAM_REQUEST_ID
+    # Upstream-only fields are gone; id and model are the gateway's.
+    assert "u_trace_id" not in completion.model_extra
+    assert completion.id.startswith("chatcmpl-") and completion.id != fx.UPSTREAM_REQUEST_ID
+    assert completion.model == "deepseek-v4.1-flash"
 
 
 def test_sdk_stream(gateway: Gateway) -> None:

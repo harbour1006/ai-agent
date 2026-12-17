@@ -4,8 +4,9 @@ import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.keys import generate_key
@@ -14,8 +15,10 @@ from app.db.models import (
     CUSTOMER_DISABLED,
     KEY_ACTIVE,
     KEY_REVOKED,
+    USAGE_ESTIMATED,
     ApiKey,
     Customer,
+    UsageRecord,
     utcnow,
 )
 
@@ -38,6 +41,19 @@ class Principal:
 
 class NotFoundError(LookupError):
     pass
+
+
+@dataclass(frozen=True)
+class UsageSummary:
+    requests: int
+    prompt_tokens: int
+    cached_tokens: int
+    completion_tokens: int
+    reasoning_tokens: int
+    amount: Decimal
+    cost_amount: Decimal
+    estimated: int
+    needs_reconcile: int
 
 
 class Repository:
@@ -173,3 +189,63 @@ class Repository:
             if allowed_models is not None:
                 key.allowed_models = list(allowed_models)
         return key
+
+    # --- usage records (stage 3) ----------------------------------------------------------
+
+    async def insert_usage_record(self, values: dict) -> None:
+        async with self._sessions.begin() as session:
+            session.add(UsageRecord(**values))
+
+    async def usage_records(
+        self,
+        *,
+        customer_id: uuid.UUID | None = None,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> Sequence[UsageRecord]:
+        stmt = select(UsageRecord).order_by(UsageRecord.started_at)
+        if customer_id is not None:
+            stmt = stmt.where(UsageRecord.customer_id == customer_id)
+        if start is not None:
+            stmt = stmt.where(UsageRecord.started_at >= start)
+        if end is not None:
+            stmt = stmt.where(UsageRecord.started_at < end)
+        async with self._sessions() as session:
+            return (await session.execute(stmt)).scalars().all()
+
+    async def usage_summary(
+        self, customer_id: uuid.UUID, start: datetime, end: datetime
+    ) -> UsageSummary:
+        """Totals for records with start <= started_at < end (UTC)."""
+        r = UsageRecord
+        stmt = select(
+            func.count(),
+            func.coalesce(func.sum(r.prompt_tokens), 0),
+            func.coalesce(func.sum(r.cached_tokens), 0),
+            func.coalesce(func.sum(r.completion_tokens), 0),
+            func.coalesce(func.sum(r.reasoning_tokens), 0),
+            func.coalesce(func.sum(r.amount), 0),
+            func.coalesce(func.sum(r.cost_amount), 0),
+            func.coalesce(func.sum(case((r.usage_source == USAGE_ESTIMATED, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((r.needs_reconcile, 1), else_=0)), 0),
+        ).where(r.customer_id == customer_id, r.started_at >= start, r.started_at < end)
+        async with self._sessions() as session:
+            row = (await session.execute(stmt)).one()
+        return UsageSummary(
+            requests=int(row[0]),
+            prompt_tokens=int(row[1]),
+            cached_tokens=int(row[2]),
+            completion_tokens=int(row[3]),
+            reasoning_tokens=int(row[4]),
+            amount=_decimal(row[5]),
+            cost_amount=_decimal(row[6]),
+            estimated=int(row[7]),
+            needs_reconcile=int(row[8]),
+        )
+
+
+def _decimal(value: object) -> Decimal:
+    # SUM over NUMERIC is Decimal on PostgreSQL; the SQLite test fallback may give int/float.
+    if isinstance(value, Decimal):
+        return value
+    return Decimal(str(value)).quantize(Decimal("0.00000001"))

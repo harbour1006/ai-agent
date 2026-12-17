@@ -245,18 +245,21 @@ async def _upstream_idle_timeout(client: httpx.AsyncClient) -> None:
 
 
 @pytest.mark.parametrize(
-    ("scenario", "model"),
+    ("scenario", "model", "overrides"),
     [
-        (_disconnect_mid_stream, "fake-slow_stream"),
-        (_upstream_aborts, "fake-abort_stream"),
-        (_upstream_idle_timeout, "fake-idle_stream"),
+        (_disconnect_mid_stream, "fake-slow_stream", {}),
+        (_upstream_aborts, "fake-abort_stream", {}),
+        # Only the timeout scenario gets a short idle timeout. httpx's read timeout also bounds
+        # the wait for the response headers, so a value this small would turn ordinary header
+        # latency under load into a 504 in the other scenarios.
+        (_upstream_idle_timeout, "fake-idle_stream", {"stream_idle_timeout": 0.05}),
     ],
     ids=["client_disconnect", "upstream_abort", "upstream_timeout"],
 )
 async def test_no_slot_leak_after_100_failures(
-    gateway_factory, fake_upstream: FakeUpstream, scenario, model: str
+    gateway_factory, fake_upstream: FakeUpstream, scenario, model: str, overrides: dict
 ) -> None:
-    gateway = gateway_factory(gate_default_concurrency=4, stream_idle_timeout=0.05)
+    gateway = gateway_factory(gate_default_concurrency=4, **overrides)
     fake_upstream.state.slow_seconds = 0.5
     async with gateway.async_client() as client:
         for _ in range(10):

@@ -28,6 +28,10 @@ STREAM_SCENARIOS = (
     "hold_stream",  # first chunk, then waits until the test releases it (state.hold)
     "steady_stream",  # a short stream with small delays (concurrency tests)
     "abort_mid_event",  # one event and half of the next, then the connection breaks
+    "no_usage_stream",  # a complete stream ([DONE]) whose chunks carry no usage at all
+    "no_usage_nonstream",  # a 200 body without usage
+    "slow_no_usage_stream",  # like slow_stream, but without usage (as measured in E3)
+    "bad_json_nonstream",  # 200 with a body that is not JSON
 )
 # Real captures are replayed byte-for-byte (tests/fixtures/captured).
 SCENARIOS = STREAM_SCENARIOS + tuple(fx.CAPTURES) + fx.ERROR_SCENARIOS
@@ -213,6 +217,19 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
 
             return sse(tracked(broken()))
 
+        if scenario in ("no_usage_stream", "slow_no_usage_stream"):
+            extra = 200 if scenario.startswith("slow") else 0
+            chunks = [_without_usage(c) for c in fx.stream_chunks(extra_content_pieces=extra)]
+            delay = state.chunk_delay if extra else 0.0
+            return sse(tracked(from_list(fx.stream_bytes(chunks), delay)))
+
+        if scenario == "no_usage_nonstream":
+            body = _without_usage(fx.nonstream_body())
+            return json_response(json.dumps(body, ensure_ascii=False).encode())
+
+        if scenario == "bad_json_nonstream":
+            return json_response(b"<html>upstream maintenance</html>")
+
         if scenario == "idle_stream":
             parts = fx.stream_bytes(fx.stream_chunks())
 
@@ -238,3 +255,7 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
         return JSONResponse({"error": {"message": "unknown fake scenario"}}, status_code=500)
 
     return app
+
+
+def _without_usage(obj: dict) -> dict:
+    return {k: v for k, v in obj.items() if k != "usage"}

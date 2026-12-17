@@ -5,7 +5,7 @@ import json
 import httpx
 
 from app.config import ModelConfig
-from tests.conftest import AccessLogs, FakeUpstream, Gateway, chat_body
+from tests.conftest import TEST_PRICES, AccessLogs, FakeUpstream, Gateway, chat_body
 from tests.fixtures import upstream as fx
 
 ALLOWED_RESPONSE_HEADERS = {
@@ -44,14 +44,17 @@ def test_healthz_needs_no_auth(gateway: Gateway) -> None:
     assert "x-request-id" in response.headers
 
 
-def test_nonstream_body_and_status_relayed_unchanged(
+def test_nonstream_body_and_status_relayed_rewritten(
     gateway: Gateway, fake_upstream: FakeUpstream, access_logs: AccessLogs
 ) -> None:
     with gateway.client() as client:
         response = client.post("/v1/chat/completions", json=chat_body())
     assert response.status_code == 200
     # Byte-for-byte what the fake upstream sent, extra upstream fields included.
-    assert response.json() == fx.nonstream_body()
+    rid = response.headers["x-request-id"]
+    # Everything kept except id / model / upstream-only fields (STAGE-3-TASKS.md T3.5).
+    assert response.json() == fx.expected_object(fx.nonstream_body(), rid, "deepseek-v4.1-flash")
+    fx.assert_no_upstream_traces(response.content, [fx.UPSTREAM_REQUEST_ID])
     assert response.headers["content-type"].startswith("application/json")
     assert_no_upstream_headers(response)
 
@@ -184,8 +187,10 @@ def test_public_id_mapped_to_different_upstream_model(
     url = f"{fake_upstream.url}/ok/v1/chat/completions"
     gateway = gateway_factory(
         models=[
-            ModelConfig(id="flash", upstream_model="deepseek-v4.1-flash", upstream_url=url),
-            ModelConfig(id="same-name", upstream_url=url),
+            ModelConfig(
+                id="flash", upstream_model="deepseek-v4.1-flash", upstream_url=url, **TEST_PRICES
+            ),
+            ModelConfig(id="same-name", upstream_url=url, **TEST_PRICES),
         ]
     )
     raw = b'{"model": "FLASH", "messages": [{"role": "user", "content": "hi"}], "x": 1.50}'

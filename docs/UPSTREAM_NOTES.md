@@ -151,9 +151,9 @@ data: [DONE]
 
 | 编号 | 内容 | 执行人 | 状态 |
 |---|---|---|---|
-| E1 | 用 `x-modelverse-request-id` 在用量明细接口按 requestId 查询，核对 token、模型名、字段口径 | 负责人 | 待做 |
-| E2 | 同一长提示连续发两次，观察缓存命中字段，并与明细接口的缓存字段对照 | 负责人 | 待做 |
-| E3 | 流式中途断开，对比我方收到的最后一块 usage 与明细接口记录的 token | 负责人 | 待做 |
+| E1 | 用 `x-modelverse-request-id` 在用量明细接口按 requestId 查询，核对 token、模型名、字段口径 | 负责人 | 2026-12-17 已做（形态二），见下方"E1 实测"；形态一的对账 ID 未验证 |
+| E2 | 同一长提示连续发两次，观察缓存命中字段，并与明细接口的缓存字段对照 | 负责人 | 2026-12-17 已做，见下方"E2 实测" |
+| E3 | 流式中途断开，对比我方收到的最后一块 usage 与明细接口记录的 token | 负责人 | 2026-12-17 已做，见下方"E3 实测"；是否扣费待确认 |
 | E4 | messages 顺序规则违反时的上游响应；各类错误的真实 body | 智能体（探测脚本） | 阶段 1 |
 | E5 | 余额不足时的真实返回 | 负责人 + 客户经理 | 待定 |
 
@@ -206,6 +206,27 @@ data: [DONE]
   - 显式请求 `deepseek-v4.1-flash-1017` 3 次、大小写不同的 `DeepSeek-V4.1-Flash` 3 次：都被接受，全部返回 `-1017`；
   - 形态一响应都带 `x-modelverse-request-id`，形态二响应都不带。
 - [待确认] 两种形态按哪个模型计费、单价是否相同（`-1017` 在第 8 节价格表中是"企业版 / 闲时"）；用量明细接口里的 `inferenceName` 是哪一个（E1）；形态二的 `x-request-id` 能否在明细接口按 `requestId` 查到。
+
+
+### E1 实测（2026-12-17，非流式，模型 deepseek-v4.1-flash）
+- 响应头 x-request-id 等于用量明细的 requestId；本次响应没有 x-modelverse-request-id。
+- 明细 inferenceName 为 deepseek-v4.1-flash（响应体 model 带 -1017）。
+- promptTokens=1830（含缓存命中 1792），completionTokens=30（含思考），thinkTokens=0。
+- [实测] 对话接口的 `prompt_tokens` **包含**缓存命中部分；`completion_tokens` **包含**思考。明细里的 `completionTokens` 与对话接口相同，`thinkTokens` 为 0。（第 9 节"明细 `completionTokens` 不含思考"的文档说法，本次未得到印证：思考数为 0 时无法区分。）
+- 待确认：账单实际单价档位。
+- [待确认] 形态一（带 `x-modelverse-request-id`）的响应，明细 `requestId` 对应的是 `x-modelverse-request-id` 还是 `x-request-id`。
+
+### E2 实测（2026-12-17，模型 deepseek-v4.1-flash）
+- [实测] 同一段长提示（`prompt_tokens` 共 1830）连续发两次：第 1 次缓存命中 0，第 2 次命中 1792。
+- [实测] 结合 E1：`prompt_tokens` 已包含命中部分，未命中部分 = `prompt_tokens` − 命中数。
+- [待确认] 缓存的隔离维度（按上游账号、按 Key 还是全局）。确认前按"所有客户可能共享缓存"对待：一个客户的请求可能命中另一个客户写入的缓存。
+
+
+### E3 实测（2026-12-17，流式，模型 deepseek-v4.1-flash，收到 40 块后主动断开）
+- 请求带 include_usage，断开前的数据块没有 usage。
+- 用量明细有记录（requestId b2d95302-9d3c-969c-8662-ac88ceade707），statusCode 200，各项 token 为 0。
+- 待确认：延迟后复查、账单是否扣费。
+
 
 <!-- probe:E4 start -->
 ## E4 探测结果（脚本生成，勿手改）

@@ -1,6 +1,6 @@
-# 模型网关（阶段 2：虚拟 Key 与限流）
+# 模型网关（阶段 3：计量与计价）
 
-OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md`、`STAGE-2-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
+OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额（只记账，不扣费）。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-3-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。
 
@@ -42,7 +42,8 @@ uv run alembic upgrade head          # 建表 / 升级（读取 DATABASE_URL）
 - `id`：客户在 `model` 里传的值（不区分大小写）；
 - `upstream_model`：发给上游的模型名，省略时与 `id` 相同。只有两者不同时，网关才改写请求体的 `model` 字段；
 - `upstream_url`：上游地址；
-- 可选 `upstream_account`（默认 `default`）、`max_concurrency`（覆盖默认闸门）、`gate_group`（几个模型共用一个闸门）。
+- 可选 `upstream_account`（默认 `default`）、`max_concurrency`（覆盖默认闸门）、`gate_group`（几个模型共用一个闸门）；
+- **必填**单价（元 / 百万 token）：售价 `price_input`、`price_cached`、`price_output`，成本价 `cost_input`、`cost_cached`、`cost_output`。缺任何一项网关都拒绝启动。建议写成带引号的字符串（如 `"0.04"`）。
 
 > 如果本机设置了 `HTTP(S)_PROXY`，网关访问上游也会走代理（httpx 默认行为）。注意 httpx 不认 `NO_PROXY` 里 `127.*` 这类通配写法。
 
@@ -102,7 +103,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 接口：
 
-- `POST /v1/chat/completions`：透传，支持 `stream: true/false`；请求头 `enableReasoningContent` 白名单透传。
+- `POST /v1/chat/completions`：转发，支持 `stream: true/false`；请求头 `enableReasoningContent` 白名单透传。
 - `GET /v1/models`：列出当前 Key 可用的模型。
 - `GET /healthz`：健康检查，无需鉴权。
 
@@ -129,7 +130,10 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 ## 行为摘要
 
 - 请求体按原始字节转发，不改写；客户端的 `Authorization` 被替换为上游 Key。
-- 成功响应原样返回（含上游扩展字段 `sla_metrics`、`u_trace_id`、`reasoning_content` 等）；流式逐块转发，不缓冲。
+- 成功响应只做以下改写，其余字段（含 `reasoning_content`、`usage`）与上游一致；流式按事件逐个改写转发，不缓冲：
+  - `id` 改为网关的 `chatcmpl-<请求 ID>`，`model` 改为客户请求的模型名；
+  - 删除 `u_trace_id`、`sla_metrics`、`system_fingerprint`；
+  - 上游发来解析不了的内容不会原样转发：流式按出错结束，非流式返回 502 `upstream_bad_response`。
 - 只回传 `Content-Type`（流式另加 `Cache-Control: no-cache`、`X-Accel-Buffering: no`）与 `x-request-id`，上游响应头一律不回传。
 - 错误统一为 OpenAI 风格 `{"error":{"message","type","code"}}`，文案是我方措辞：
 
@@ -155,9 +159,31 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 每个请求一行 JSON（logger `gateway.access`，事件 `chat_completion`），字段：`request_id`、`customer_id`、`key_id`、`queue_wait_ms`、`gate_outcome`（`passed` / `queued` / `timeout`，未到闸门为 null）、`upstream_request_id`（`x-modelverse-request-id`，其次 `x-request-id`）、`upstream_header_request_id`（原始 `x-request-id`）、`upstream_body_id`（响应体 `id`）、`requested_model`、`upstream_model`（实际发给上游的模型名）、`upstream_model_reported`（响应里的 `model`）、`response_model`、`stream`、`status`、`upstream_status`、`latency_ms`、`ttfb_ms`、`finish_reason`、`usage`（`prompt_tokens` / `completion_tokens` / `reasoning_tokens` / `cached_tokens` / `total_tokens`）、`outcome`、`error`、`tag`，上游出错时另有 `upstream_error_format`、`upstream_error_code`、`upstream_error_body`（脱敏、截断）。
 
-- usage 仅供观测，不入账。流式取**最后一个带 usage 的块**，**不累加**。上游有两种形态：每块都带累计 usage，或者只有最后一块（`choices: []`）带 usage。
+- 流式 usage 取**最后一个带 usage 的块**，**不累加**。上游有两种形态：每块都带累计 usage，或者只有最后一块（`choices: []`）带 usage。
 - `cached_tokens`：先取 `prompt_cache_hit_tokens`，其次 `prompt_tokens_details.cached_tokens`，都没有记 0。
 - 不记录任何 Key、提示词或模型输出。
+
+## 计量与计价
+
+每个到达上游闸门的请求在 `usage_records` 表里写且只写一条记录（在鉴权、白名单、RPM 等前置检查被拒的不写）。记录保存 token 分项、所用单价、售价金额 `amount` 和成本金额 `cost_amount`，不保存提示词和输出。
+
+- **公式**：金额 = ((输入 − 缓存命中) × 输入价 + 缓存命中 × 缓存价 + 输出 × 输出价) ÷ 1,000,000，保留 8 位小数。思考 token 已含在输出里，不重复计费。
+- **`usage_source`**：`upstream`（上游 usage）、`estimated`（本地估算：中日韩字符每个 0.5 token、其他 0.25，向下取整）、`none`。
+- **收费规则**：正常结束按 usage 收费，没有 usage 时按估算收费并记 ERROR；客户端在流式中途断开，按已见到的 usage 或估算收费；上游出错、中途断流、排队超时、未转发的请求金额为 0。完整规则见 `docs/DECISIONS.md` D-032。
+- **`needs_reconcile`**：为 true 的记录需要与上游明细核对。
+- **写库失败**：不影响响应，记 ERROR（`usage_record_write_failed`，带全部计费字段）并告警。
+
+查询与对账：
+
+```bash
+# 某客户在北京时间若干天内的用量汇总（日期含首尾）
+uv run python scripts/gwctl.py usage summary --customer <customer_id> --from 2026-12-01 --to 2026-12-31
+
+# 与上游用量明细对账：输入为从 API Explorer 导出的明细返回体（JSON）
+uv run python scripts/reconcile.py detail.json [--from 2026-12-17 --to 2026-12-17]
+```
+
+对账脚本按 `requestId` 与记录中的 `upstream_request_id`（上游原始 `x-request-id`）匹配。它会列出 token 不一致的记录、只有一边有的记录，以及全部估算记录；结果有需要关注的内容时退出码为 1。
 
 ## 测试与检查
 
@@ -195,6 +221,6 @@ app/            main.py 入口、config.py 配置、api/ 路由、core/ 代理/�
                 upstream/ 渠道、db/ 表与迁移
 config/         models.yaml 对外模型配置
 tests/          fake_upstream/ 假上游、fixtures/ 上游形态夹具（captured/ 为真实抓包回放）、test_*.py
-scripts/        probe_upstream.py、gwctl.py
+scripts/        probe_upstream.py、gwctl.py（Key 与用量）、reconcile.py（对账）
 docs/           UPSTREAM_NOTES.md、DECISIONS.md、captures/ 原始抓包
 ```

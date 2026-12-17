@@ -4,6 +4,13 @@
 #   upstream_model model name sent to the upstream; defaults to id. Only when it differs
 #                  (ignoring case) is the request body's "model" rewritten.
 #   upstream_url   upstream chat/completions endpoint (docs/UPSTREAM_NOTES.md §1)
+#   price_input / price_cached / price_output
+#                  customer price, yuan per million tokens (input not hit by cache / cache hit /
+#                  output incl. thinking). One price all day (STAGE-3-TASKS.md).
+#   cost_input / cost_cached / cost_output
+#                  upstream cost, same units: the daytime prices of UPSTREAM_NOTES §8 (night
+#                  prices are not modelled yet, docs/DECISIONS.md D-033).
+#   All six prices are required; the gateway refuses to start without them.
 #
 # Note (docs/DECISIONS.md D-019): the upstream may answer with a different model than the one
 # requested (e.g. deepseek-v4.1-flash-1017); the log field upstream_model_reported records it.
@@ -11,3 +18,9 @@ models:
   - id: deepseek-v4.1-flash
     upstream_model: deepseek-v4.1-flash
     upstream_url: https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions
+    price_input: "2"
+    price_cached: "0.04"
+    price_output: "8"
+    cost_input: "2"
+    cost_cached: "0.04"
+    cost_output: "8"
