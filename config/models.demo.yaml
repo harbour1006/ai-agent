@@ -1,0 +1,10 @@
+# Local mock checkout only: replay capture E, never forward to MoMA.
+models:
+  - id: deepseek-v4.1-flash
+    upstream_url: http://127.0.0.1:18081/captured_nonstream_e/v1/chat/completions
+    price_input: "2"
+    price_cached: "0.04"
+    price_output: "8"
+    cost_input: "2"
+    cost_cached: "0.04"
+    cost_output: "8"

@@ -10,7 +10,7 @@ micro-yuan per token.
   Usage record, charge entry, balance and hold change in one transaction (BalanceRepository).
 - A failed settlement is retried with backoff for ``settlement_retry_window_seconds``; it is
   idempotent (unique request_id), so a retry can never charge twice.
-- Holds of requests no longer in flight are released by the sweeper: all of them at startup
+- Except for unresolved settlements, orphaned holds are released by the sweeper at startup
   (single instance, docs/DECISIONS.md D-041), then periodically those older than
   ``hold_stale_seconds``.
 """
@@ -25,6 +25,7 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.config import ModelConfig, Settings
+from app.core.journal import Done, Pending, SettlementJournal, Usage
 from app.db.repo import BalanceRepository, HoldResult, SettleResult
 
 if TYPE_CHECKING:
@@ -109,6 +110,44 @@ class Settler:
         # Requests holding money in this process (from the hold until settled / abandoned).
         self._in_flight: set[str] = set()
         self._tasks: set[asyncio.Task[None]] = set()
+        self._journal = SettlementJournal(settings.settlement_journal_path)
+        self._pending: set[str] = set()  # protected even after the retry window expires
+        self._sweep_safe = False  # recover must finish reading before any orphan release
+
+    def _journal_alert(self, operation: str, **details: object) -> None:
+        tag = "settlement_journal_failed"
+        fields = {"operation": operation, **details}
+        logger.error(tag, extra={"fields": fields})
+        self._alerter.notify(tag, fields)
+
+    async def recover(self) -> None:
+        """Replay before startup sweep. Unknown request IDs require manual review."""
+        self._sweep_safe = False
+        try:
+            pending, damaged = await asyncio.to_thread(self._journal.load)
+        except OSError as exc:
+            self._journal_alert("read", exc_type=type(exc).__name__)
+            return
+        if damaged:
+            self._journal_alert("corrupt", first_line=damaged[0], count=len(damaged))
+        self._pending.update(pending)
+        self._sweep_safe = not damaged
+        for request_id, record in pending.items():
+            if request_id in self._in_flight:
+                continue
+            await self.settle(
+                request_id, record.usage.customer_id, record.charge_micro, record.usage.model_dump()
+            )
+
+    async def _completed(self, request_id: str) -> None:
+        if request_id in self._pending:
+            self._pending.remove(request_id)
+            try:
+                await asyncio.to_thread(self._journal.append, Done(done=request_id))
+            except OSError as exc:
+                # Already committed. A future replay hits the DB's idempotency check.
+                self._journal_alert("done", request_id=request_id, exc_type=type(exc).__name__)
+        self._in_flight.discard(request_id)
 
     @property
     def in_flight(self) -> frozenset[str]:
@@ -129,13 +168,26 @@ class Settler:
         self, request_id: str, customer_id: uuid.UUID, charge_micro: int, values: dict
     ) -> SettleResult | None:
         """Settle now; on failure log, alert and retry in the background. Never raises."""
+        self._in_flight.add(request_id)
         try:
             result = await self._repo.settle(request_id, customer_id, charge_micro, values)
         except Exception as exc:
             self._report_failure(TAG_SETTLEMENT_FAILED, values, charge_micro, exc)
+            if request_id not in self._pending:
+                self._pending.add(request_id)
+                try:
+                    usage = Usage.model_validate(values)
+                    if usage.request_id != request_id or usage.customer_id != customer_id:
+                        raise ValueError("inconsistent settlement identity")
+                    record = Pending(charge_micro=charge_micro, usage=usage)
+                    await asyncio.to_thread(self._journal.append, record)
+                except (OSError, ValueError) as error:
+                    self._journal_alert(
+                        "pending", request_id=request_id, exc_type=type(error).__name__
+                    )
             self._spawn(self._retry(request_id, customer_id, charge_micro, values))
             return None
-        self._in_flight.discard(request_id)
+        await self._completed(request_id)
         return result
 
     def forget(self, request_id: str) -> None:
@@ -159,6 +211,7 @@ class Settler:
                 except Exception as exc:
                     last = exc
                     continue
+                await self._completed(request_id)
                 logger.warning(
                     "settlement_retry_succeeded", extra={"fields": {"request_id": request_id}}
                 )
@@ -167,7 +220,7 @@ class Settler:
                 TAG_SETTLEMENT_ABANDONED, values, charge_micro, last or TimeoutError()
             )
         finally:
-            # Settled or given up: the hold (if still held) is now the sweeper's.
+            # Abandoned requests remain protected in _pending for replay / manual review.
             self._in_flight.discard(request_id)
 
     def _report_failure(
@@ -186,6 +239,8 @@ class Settler:
 
     async def sweep(self, older_than_seconds: float | None = None) -> int:
         """Release holds not in flight here. ``None``: the configured stale age."""
+        if not self._sweep_safe:
+            return 0
         age = (
             self._settings.hold_stale_seconds
             if older_than_seconds is None
@@ -194,7 +249,7 @@ class Settler:
         cutoff = datetime.now(UTC) - timedelta(seconds=age)
         released = 0
         for hold in await self._repo.held_holds(created_before=cutoff):
-            if hold.request_id in self._in_flight:
+            if hold.request_id in self._in_flight or hold.request_id in self._pending:
                 continue
             amount = await self._repo.release_hold(hold.request_id)
             if amount or hold.amount_micro == 0:

@@ -1,5 +1,6 @@
 """FastAPI entry point. Stage 1: local/intranet development only, never expose publicly."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -12,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import chat, health, models
+from app.api import chat, health, models, topups
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
 from app.core.auth import Authenticator
@@ -20,6 +21,7 @@ from app.core.billing import Settler
 from app.core.errors import GatewayError, error_response
 from app.core.gate import ConcurrencyGate, InMemoryConcurrencyGate, KeyConcurrencyLimiter
 from app.core.logging import configure_logging
+from app.core.payments import Payments
 from app.core.proxy import ProxyContext
 from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
 from app.db.repo import BalanceRepository, Repository
@@ -38,6 +40,16 @@ class RequestIdMiddleware:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
+            return
+        ctx = getattr(scope["app"].state, "proxy", None)
+        if (
+            ctx
+            and ctx.settings.mock_payment_enabled
+            and (scope.get("client") or ("",))[0] not in ("127.0.0.1", "::1")
+        ):
+            await error_response(403, "Local only.", "invalid_request_error", "local_only")(
+                scope, receive, send
+            )
             return
         request_id = f"req_{uuid.uuid4().hex}"
         scope.setdefault("state", {})["request_id"] = request_id
@@ -68,10 +80,11 @@ def create_app(
         engine = create_engine(resolved.database_url.get_secret_value())
         sessions = create_session_factory(engine)
         repo = Repository(sessions)
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(trust_env=not resolved.mock_payment_enabled) as client:
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
             settler = Settler(BalanceRepository(sessions), alerter, resolved)
             # Single instance: no request of ours is in flight yet, so every held hold is stale.
+            await settler.recover()
             await settler.sweep(older_than_seconds=0)
             settler.start_sweeper()
             app.state.proxy = ProxyContext(
@@ -86,9 +99,20 @@ def create_app(
                 alerter=alerter,
                 settler=settler,
             )
+            monitor = None
+            if resolved.mock_payment_enabled:
+                app.state.payments = Payments(sessions, resolved, alerter)
+                app.state.balances = BalanceRepository(sessions)
+                if not getattr(app.state, "mock_routes", False):
+                    app.include_router(topups.router)
+                    app.state.mock_routes = True
+                monitor = asyncio.create_task(topups.monitor(app.state.payments))
             try:
                 yield
             finally:
+                if monitor:
+                    monitor.cancel()
+                    await asyncio.gather(monitor, return_exceptions=True)
                 await settler.aclose()
                 await alerter.aclose()
                 await engine.dispose()

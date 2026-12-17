@@ -84,6 +84,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ALL_TABLES = (
     "balance_holds",
     "ledger_entries",
+    "payment_callbacks",
+    "mock_payment_transactions",
+    "topup_orders",
     "customer_balances",
     "usage_records",
     "api_keys",
@@ -102,6 +105,14 @@ def _migrate(url: str) -> None:
 
 async def _recreate_postgres_database(url: str) -> None:
     target = make_url(url)
+    import re
+
+    if (
+        not re.fullmatch("[a-z0-9_]+_test", target.database or "")
+        or target.host != "127.0.0.1"
+        or target.query
+    ):
+        raise ValueError("expected dedicated local *_test database")
     admin = create_async_engine(
         target.set(database="postgres"), isolation_level="AUTOCOMMIT", pool_pre_ping=True
     )
@@ -117,7 +128,7 @@ def database_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     if url:
         asyncio.run(_recreate_postgres_database(url))
     else:
-        url = f"sqlite+aiosqlite:///{tmp_path_factory.mktemp('db') / 'gateway.sqlite3'}"
+        url = f"sqlite+aiosqlite:///{tmp_path_factory.mktemp('db') / 'gateway_test.sqlite3'}"
     _migrate(url)
     return url
 
@@ -323,6 +334,8 @@ def make_settings(fake_url: str, database_url: str, **overrides: Any) -> Setting
         # Random per run: a throwaway test value, and tests assert it never leaks.
         "upstream_api_key": f"upstream-test-{secrets.token_hex(12)}",
         "database_url": database_url,
+        "mock_payment_enabled": False,
+        "alert_webhook_url": None,
         "models": make_models(fake_url),
     }
     values.update(overrides)
@@ -330,14 +343,19 @@ def make_settings(fake_url: str, database_url: str, **overrides: Any) -> Setting
 
 
 @pytest.fixture
-def gateway_factory(fake_upstream: FakeUpstream, db: Db) -> Iterator[Callable[..., Gateway]]:
+def gateway_factory(
+    fake_upstream: FakeUpstream, db: Db, tmp_path: Path
+) -> Iterator[Callable[..., Gateway]]:
     servers: list[ServerThread] = []
 
     def factory(*, rate_limiter: Any = None, gate: Any = None, **overrides: Any) -> Gateway:
+        overrides.setdefault("settlement_journal_path", tmp_path / f"{len(servers)}.jsonl")
         settings = make_settings(fake_upstream.url, db.url, **overrides)
         app = create_app(settings, rate_limiter=rate_limiter, gate=gate)
         server = ServerThread(app).start()
         servers.append(server)
+        if settings.mock_payment_enabled:
+            settings.mock_base_url = server.url
         return Gateway(server.url, settings, server, db.issue_key())
 
     yield factory

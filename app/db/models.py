@@ -131,6 +131,7 @@ class UsageRecord(Base):
 
 # --- Balances and ledger (stage 4). Money in integer micro-yuan (1 yuan = 1,000,000). -----------
 
+LEDGER_TOPUP = "topup"
 LEDGER_CHARGE = "charge"  # settlement of one request (amount <= 0)
 LEDGER_CREDIT = "credit"  # manual top-up (amount > 0)
 LEDGER_DEBIT = "debit"  # manual deduction (amount < 0)
@@ -163,9 +164,16 @@ class LedgerEntry(Base):
     __table_args__ = (
         CheckConstraint(
             f"entry_type IN ('{LEDGER_CHARGE}', '{LEDGER_CREDIT}', '{LEDGER_DEBIT}', "
-            f"'{LEDGER_REVERSAL}')",
+            f"'{LEDGER_REVERSAL}', '{LEDGER_TOPUP}')",
             name="ck_ledger_entries_entry_type",
         ),
+        CheckConstraint(
+            "(entry_type = 'topup' AND topup_order_id IS NOT NULL AND amount_micro > 0 "
+            "AND request_id IS NULL AND reverses_entry_id IS NULL) OR "
+            "(entry_type <> 'topup' AND topup_order_id IS NULL)",
+            name="ck_ledger_entries_topup",
+        ),
+        Index("ux_ledger_entries_topup_order_id", "topup_order_id", unique=True),
         Index("ix_ledger_entries_customer_created", "customer_id", "created_at"),
         # One charge per request (idempotent settlement); one reversal per entry.
         Index("ux_ledger_entries_request_id", "request_id", unique=True),
@@ -178,12 +186,82 @@ class LedgerEntry(Base):
     amount_micro: Mapped[int] = mapped_column(BigInteger)  # signed: credit > 0, charge < 0
     balance_after_micro: Mapped[int] = mapped_column(BigInteger)
     request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    topup_order_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("topup_orders.id"))
     reverses_entry_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("ledger_entries.id"), nullable=True
     )
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     operator: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class TopupOrder(Base):
+    __tablename__ = "topup_orders"
+    __table_args__ = (
+        CheckConstraint("status IN ('pending', 'paid', 'closed')", name="ck_topup_orders_status"),
+        CheckConstraint(
+            "amount_micro BETWEEN 1000000 AND 50000000000 AND amount_micro % 10000 = 0",
+            name="ck_topup_orders_amount",
+        ),
+        CheckConstraint("currency = 'CNY'", name="ck_topup_orders_currency"),
+        Index("ux_topup_orders_transaction", "channel", "transaction_id", unique=True),
+        Index("ux_topup_orders_idempotency", "customer_id", "idempotency_key", unique=True),
+        Index("ix_topup_orders_customer_created", "customer_id", "created_at"),
+        Index("ix_topup_orders_status_created", "status", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"))
+    key_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("api_keys.id"))
+    amount_micro: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    channel: Mapped[str] = mapped_column(String(32))
+    merchant: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))
+    transaction_id: Mapped[str | None] = mapped_column(String(128))
+    # Store only the digest, never the caller's Idempotency-Key header.
+    idempotency_key: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    credited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MockPaymentTransaction(Base):
+    """Independent platform records, including transactions missing from the gateway."""
+
+    __tablename__ = "mock_payment_transactions"
+    __table_args__ = (
+        Index("ux_mock_payment_transactions_transaction_id", "transaction_id", unique=True),
+    )
+
+    order_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    amount_micro: Mapped[int] = mapped_column(BigInteger)
+    currency: Mapped[str] = mapped_column(String(3))
+    merchant: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16))
+    transaction_id: Mapped[str] = mapped_column(String(128))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PaymentCallback(Base):
+    """One audit row per delivery, including duplicate events and unknown orders."""
+
+    __tablename__ = "payment_callbacks"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    channel: Mapped[str] = mapped_column(String(32))
+    event_id: Mapped[str | None] = mapped_column(String(128))
+    order_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    transaction_id: Mapped[str | None] = mapped_column(String(128))
+    verified: Mapped[bool] = mapped_column(Boolean)
+    result: Mapped[str] = mapped_column(String(128))
+    digest: Mapped[str] = mapped_column(String(64))
+    fields: Mapped[dict[str, object]] = mapped_column(JSON)
 
 
 class BalanceHold(Base):

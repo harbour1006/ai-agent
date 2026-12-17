@@ -101,7 +101,9 @@ def load_models(path: Path) -> list[ModelConfig]:
 class DatabaseSettings(BaseSettings):
     """The part of the configuration gwctl needs (no upstream key required)."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        hide_input_in_errors=True, env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     # e.g. postgresql+asyncpg://user:<password>@host:5432/gateway. Contains a password: secret.
     database_url: SecretStr
@@ -159,6 +161,56 @@ class Settings(DatabaseSettings):
     # the sweep runs every hold_sweep_interval_seconds (and once, for all holds, at startup).
     hold_stale_seconds: float = 60.0
     hold_sweep_interval_seconds: float = 60.0
+
+    settlement_journal_path: Path = Path("var/settlement_journal.jsonl")
+    app_env: str = ""
+    mock_payment_enabled: bool = False
+    mock_payment_secret: SecretStr = SecretStr("")
+    mock_merchant_id: str = ""
+    mock_base_url: str = "http://127.0.0.1:8000"
+
+    @model_validator(mode="after")
+    def _validate_mock(self) -> Self:
+        import re
+
+        from sqlalchemy.engine import make_url
+
+        db = make_url(self.database_url.get_secret_value())
+        name = Path(db.database or "").resolve().name
+        local = (
+            db.drivername == "postgresql+asyncpg"
+            and db.host == "127.0.0.1"
+            and db.database == name
+            and not db.query
+        )
+        sqlite = db.drivername == "sqlite+aiosqlite" and not db.query
+        demo = (local and name == "gateway_demo") or (sqlite and name == "gateway_demo.sqlite3")
+        test = (local and name.endswith("_test")) or (sqlite and name == "gateway_test.sqlite3")
+        if not self.mock_payment_enabled:
+            if name in ("gateway_demo", "gateway_demo.sqlite3"):
+                raise ValueError("demo database requires mock payments")
+            return self
+        if self.app_env not in ("development", "test") or not (
+            demo or (self.app_env == "test" and test)
+        ):
+            raise ValueError("mock payments require isolated local demo or test database")
+        if (
+            not self.mock_merchant_id.strip()
+            or len(self.mock_payment_secret.get_secret_value().strip()) < 32
+        ):
+            raise ValueError("mock merchant and random signing secret (32+ characters) required")
+        if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}", self.mock_base_url):
+            raise ValueError("mock_base_url must use http://127.0.0.1:port")
+        if self.models is None:
+            self.models = load_models(self.models_file)
+        if any(
+            not re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+/[^?#]*", m.upstream_url)
+            for m in self.models
+        ):
+            raise ValueError("mock payments require local fake upstream only")
+        if self.settlement_journal_path == Path("var/settlement_journal.jsonl"):
+            self.settlement_journal_path = Path("var/demo/settlement_journal.jsonl")
+        return self
 
     # Optional alert webhook (WeCom robot format). The URL embeds a token: secret.
     alert_webhook_url: SecretStr | None = None

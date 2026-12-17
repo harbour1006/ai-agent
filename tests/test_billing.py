@@ -460,12 +460,16 @@ def test_failed_settlement_is_retried_once_successfully(
     messages = [r.getMessage() for r in access_logs._caplog.records if r.name == "gateway.billing"]
     assert messages.count("settlement_failed") == 1
     assert "settlement_retry_succeeded" in messages
+    journal = gateway.settings.settlement_journal_path.read_text()
+    assert len(journal.splitlines()) == 2
+    assert gateway.gateway_key not in journal and gateway.upstream_key not in journal
+    assert chat_body()["messages"][0]["content"] not in journal
     charges = [e for e in db.ledger(gateway.key.customer_id) if e.entry_type == "charge"]
     assert [e.amount_micro for e in charges] == [-NONSTREAM_CHARGE]
     assert db.balance(gateway.key.customer_id).reserved_micro == 0
 
 
-def test_abandoned_settlement_hold_is_swept(
+def test_abandoned_settlement_stays_frozen_but_orphan_is_swept(
     gateway_factory, db: Db, access_logs: AccessLogs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     gateway = gateway_factory(
@@ -483,10 +487,14 @@ def test_abandoned_settlement_hold_is_swept(
     messages = [r.getMessage() for r in access_logs._caplog.records if r.name == "gateway.billing"]
     assert "settlement_abandoned" in messages
     customer = gateway.key.customer_id
-    assert db.balance(customer).reserved_micro > 0  # still frozen until swept
+    reserved = db.balance(customer).reserved_micro
+    assert reserved > 0
+    orphan = f"req_{uuid.uuid4().hex}"
+    assert db.balances(lambda b: b.hold(orphan, customer, 11)).ok
     assert gateway.server.call(settler.sweep(older_than_seconds=0)) == 1
     balance = db.balance(customer)
-    assert (balance.balance_micro, balance.reserved_micro) == (DEFAULT_TEST_BALANCE_MICRO, 0)
+    assert (balance.balance_micro, balance.reserved_micro) == (DEFAULT_TEST_BALANCE_MICRO, reserved)
+    assert gateway.server.call(settler.sweep(older_than_seconds=0)) == 0
 
 
 def test_startup_releases_stale_holds(gateway_factory, db: Db) -> None:

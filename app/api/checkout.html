@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>模拟收银台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#edf3f3;color:#162e39;font:15px system-ui,sans-serif;padding:16px}main{background:white;width:min(100%,430px);border-radius:20px;box-shadow:0 16px 60px #193c4912;padding:32px;min-width:0}header,section{display:flex;align-items:center;justify-content:space-between;gap:12px}header{font-weight:650}small{color:#036859;background:#def6ee;padding:6px 12px;border-radius:20px}h1{text-align:center;font-size:18px;margin:38px 0 10px}strong{display:block;text-align:center;font:600 44px system-ui;margin-bottom:32px;font-variant-numeric:tabular-nums}section{font-size:13px;margin:16px 0;color:#586c76}span{color:#163445;text-align:right;max-width:72%;overflow-wrap:anywhere}hr{border:none;border-top:1px dashed #c4d4d6}button{width:100%;border:0;font:600 16px system-ui;cursor:pointer;background:#006c60;color:white;padding:14px;border-radius:10px;margin-top:8px}button+button{background:#eef4f5;color:#33525a}button:hover{filter:brightness(.94)}footer{text-align:center;color:#636f73;font-size:13px;margin-top:20px}
+</style>
+<main><header>模型网关 · 收银台<small>模拟环境</small></header><h1 aria-live="polite">正在查询订单…</h1><strong>—</strong><hr><section>订单号<span id="order"></span></section><section>到期时间<span id="expiry"></span></section><div hidden><button>模拟支付成功</button><button>取消支付</button></div><footer>仅供模拟，不会真实扣款</footer></main>
+<script>
+const title=document.querySelector('h1'),actions=document.querySelector('div');
+async function run(action){
+ actions.hidden=true;
+ try{
+ const response=await fetch(location.pathname+'/'+action,{method:'POST',headers:{'X-Checkout-Token':location.hash.slice(1)}});
+ if(!response.ok){title.textContent=response.status===410?'链接已过期':'无法确认订单，请检查链接或刷新';return}
+ const data=await response.json();
+ document.querySelector('strong').textContent='¥ '+data.amount;
+ document.querySelector('#order').textContent=data.order_id;
+ document.querySelector('#expiry').textContent=new Date(data.expires_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 北京时间';
+ title.textContent={paid:'充值成功 · 已入账',closed:'已取消支付',pending:'待支付金额',waiting:'已付款，等待入账'}[data.status];
+ actions.hidden=data.status!=='pending';
+ if(data.status==='waiting')setTimeout(()=>run('status'),3000);
+ }catch{title.textContent='暂时无法查询，请刷新重试'}
+}
+actions.children[0].onclick=()=>run('pay');actions.children[1].onclick=()=>run('cancel');run('status');
+</script></html>

@@ -1,6 +1,6 @@
-# 模型网关（阶段 4：余额与扣费）
+# 模型网关（阶段 5：模拟充值与订单）
 
-OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-4-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
+OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。
 
@@ -183,7 +183,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - **结算**：请求结束时，把上节算出的金额**四舍五入到微元**（每条只取整一次）。写用量记录、写扣费记录、扣余额、解除冻结在**同一个事务**里完成。金额为 0 的不写扣费记录；同一请求只会扣一次。
 - **实际费用超过预扣**（客户的 `max_tokens` 很小时可能发生）：全额扣费，余额可以变为负数，之后的请求返回 402，直到充值。
 - **结算失败**：不影响响应，记 ERROR 并告警，然后在后台最多重试 10 分钟；重试期间冻结保持。
-- **冻结回收**：网关启动时，以及运行中每分钟，会释放不属于任何进行中请求的冻结（记 ERROR `stale_hold_released`）。这一设计只适用于单实例。
+- **冻结回收**：网关启动时，以及运行中每分钟，先保护待重放的结算，再释放不属于任何进行中请求且无需重放的冻结（记 ERROR `stale_hold_released`）。这一设计只适用于单实例。
 
 调账与查询（金额以元为单位，最多 6 位小数；原因和操作人必填）：
 
@@ -196,7 +196,7 @@ uv run python scripts/gwctl.py ledger reverse <entry_id> --reason "..." --operat
 uv run python scripts/gwctl.py balance verify      # 余额 = 账本合计、冻结 = 冻结记录合计，不一致时退出码 1
 ```
 
-新建的客户余额为 0，必须先 `balance credit` 才能调用。
+新建的客户余额为 0，业务库需先人工入账；演示库可通过模拟收银台充值。
 
 查询与对账：
 
@@ -249,3 +249,47 @@ tests/          fake_upstream/ 假上游、fixtures/ 上游形态夹具（captur
 scripts/        probe_upstream.py、gwctl.py（Key 与用量）、reconcile.py（对账）
 docs/           UPSTREAM_NOTES.md、DECISIONS.md、captures/ 原始抓包
 ```
+
+## 阶段 5：本机模拟充值演示
+
+仅开发环境使用，不接支付平台、不收真钱。先 `uv sync`。以下在项目根目录的**新 Bash 终端**运行，不改业务 `.env`；使用独立 SQLite 演示库和本地抓包 E，不需要真实 Key。确保本机 18081 与 18090 端口空闲，不要使用反向代理。
+
+```bash
+mkdir -p var/demo
+export DATABASE_URL="sqlite+aiosqlite:///$PWD/var/demo/gateway_demo.sqlite3"
+export APP_ENV=development MOCK_PAYMENT_ENABLED=true MOCK_MERCHANT_ID=demo
+export MOCK_BASE_URL=http://127.0.0.1:18090 MODELS_FILE=config/models.demo.yaml
+export MOCK_PAYMENT_SECRET="$(openssl rand -hex 32)" UPSTREAM_API_KEY="$(openssl rand -hex 32)"
+export UPSTREAM_API_KEYS='{}' ALERT_WEBHOOK_URL='' SETTLEMENT_JOURNAL_PATH="$PWD/var/demo/settlement_journal.jsonl"
+unset MODELS
+uv run alembic upgrade head
+uv run python -c 'import uvicorn; from tests.fake_upstream.app import FakeUpstreamState,create_fake_upstream; uvicorn.run(create_fake_upstream(FakeUpstreamState()),host="127.0.0.1",port=18081)' & FAKE=$!
+uv run uvicorn app.main:app --host 127.0.0.1 --port 18090 --no-proxy-headers & GW=$!
+gwctl() { uv run python scripts/gwctl.py "$@"; }
+CID=$(gwctl customer create --name demo | awk '{print $3}')
+KEY=$(gwctl key issue --customer "$CID" --models '*' --name demo | tail -1)
+api() { curl -sS --noproxy '*' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$MOCK_BASE_URL$1" "${@:2}"; echo; }
+chat() { api /v1/chat/completions -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}'; }
+api /v1/balance
+chat  # 充值前 402
+api /v1/topups -H 'Idempotency-Key: demo-1' -d '{"amount":"10.00"}'
+```
+
+复制最后一条返回的 `payment_url`（含 `#` 后的凭证，不要分享），用本机浏览器打开，点“模拟支付成功”。刷新页面不重复入账。也可另下单 `gwctl topup create --customer "$CID" --amount 10.00`。取消支付不加钱。订单有效期 30 分钟；重设签名密钥会让已有链接失效。支付成功但回调失败时页面显示等待入账，后台每分钟查单，订单创建超过一分钟后才参与。
+
+```bash
+api /v1/balance  # 10.000000
+chat            # 本地非流式回放 E，扣 522 微元
+api /v1/balance  # 9.999478，冻结 0
+gwctl ledger list --customer "$CID"
+D=$(TZ=Asia/Shanghai date +%F)
+gwctl payments reconcile --from "$D" --to "$D"
+gwctl balance verify
+kill "$GW" "$FAKE"; wait; unset KEY MOCK_PAYMENT_SECRET UPSTREAM_API_KEY
+```
+
+结束后关闭演示终端，避免环境变量影响其他操作。演示数据库保留在 `var/demo/`，不得导入业务库。开发模式也可用 `127.0.0.1` 的独立 PostgreSQL 库 `gateway_demo`。测试库限本机专用 `*_test`，测试会重建它。不要把业务库命名为演示库或测试库。
+
+- `POST /v1/topups` 只接受 1–50000 元的十进制字符串，最多两位小数。同客户同 `Idempotency-Key` 同金额返回原单，金额不同返回 409。`GET /v1/topups/{order_id}` 与 `GET /v1/balance` 只查询当前客户。以上路由仅模拟开关开启时注册。
+- `gwctl payments reconcile` 按北京时间付款日核对模拟交易、已付订单及充值账本。单列冲正，不修改余额。退出码 0 一致、1 有差异、2 参数错误。不要与模型用量对账 `scripts/reconcile.py` 混用。
+- 单实例结算恢复：业务默认 `var/settlement_journal.jsonl`，每个库必须使用单独持久目录。备份时与数据库一起保留。仅在扣费结算失败后追加恢复记录并刷盘，启动时先重放再回收冻结。重试耗尽仍保护待重放冻结；`settlement_journal_failed` 表示需要人工核查。读取失败或检测到损坏会暂停全局冻结回收，需先备份、核对账本与日志、修复后重启。不能直接删除文件或盲目人工补扣。首次落盘前退出、存储丢失及多实例不在保障范围内。

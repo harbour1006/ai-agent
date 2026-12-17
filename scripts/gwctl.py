@@ -19,6 +19,8 @@ Reads DATABASE_URL from the environment / .env. Examples:
     uv run python scripts/gwctl.py balance debit --customer <customer_id> --amount 0.5 \
         --reason "..." --operator alice
     uv run python scripts/gwctl.py balance verify
+    uv run python scripts/gwctl.py topup create --customer <customer_id> --amount 10.00
+    uv run python scripts/gwctl.py payments reconcile --from 2026-12-01 --to 2026-12-31
     uv run python scripts/gwctl.py ledger list --customer <customer_id> [--from D --to D]
     uv run python scripts/gwctl.py ledger reverse <entry_id> --reason "..." --operator alice
 
@@ -44,8 +46,10 @@ from app.config import (  # noqa: E402
     DEFAULT_KEY_RPM_LIMIT,
     DEFAULT_MODELS_FILE,
     DatabaseSettings,
+    Settings,
     load_models,
 )
+from app.core.errors import GatewayError  # noqa: E402
 from app.db.repo import BalanceRepository, NotFoundError, Repository  # noqa: E402
 from app.db.session import create_engine, create_session_factory  # noqa: E402
 
@@ -94,6 +98,18 @@ def build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--customer", type=uuid.UUID, required=True)
     summary.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
     summary.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
+
+    topup = groups.add_parser("topup").add_subparsers(dest="action", required=True)
+    create = topup.add_parser("create")
+    create.add_argument("--customer", type=uuid.UUID, required=True)
+    create.add_argument(
+        "--amount", required=True, help="yuan, 1.00 to 50000.00, at most 2 decimals"
+    )
+
+    payments = groups.add_parser("payments").add_subparsers(dest="action", required=True)
+    reconcile = payments.add_parser("reconcile")
+    reconcile.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
+    reconcile.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
 
     balance = groups.add_parser("balance").add_subparsers(dest="action", required=True)
     balance.add_parser("show").add_argument("--customer", type=uuid.UUID, required=True)
@@ -175,6 +191,8 @@ def _entry_line(entry) -> str:  # noqa: ANN001
     extra = entry.request_id or (
         f"reverses={entry.reverses_entry_id}" if entry.reverses_entry_id else ""
     )
+    if entry.entry_type == "topup":
+        extra = f"order_id={entry.topup_order_id}"
     who = f"  operator={entry.operator}  reason={entry.reason}" if entry.operator else ""
     return (
         f"{entry.id}  {entry.created_at.astimezone(BEIJING):%Y-%m-%d %H:%M:%S}  "
@@ -269,8 +287,60 @@ async def run(args: argparse.Namespace, repo: Repository) -> int:
     return 0
 
 
+async def run_payments(args: argparse.Namespace, database_url: str | None) -> int:
+    # Any injected URL must go through the same isolation checks as the environment URL.
+    try:
+        settings = Settings(database_url=database_url) if database_url else Settings()
+    except ValueError:
+        # A validation error can include environment values, including secrets.
+        print("error: invalid mock payment configuration", file=sys.stderr)
+        return 2
+    if not settings.mock_payment_enabled:
+        print("error: mock payments disabled", file=sys.stderr)
+        return 2
+
+    engine = create_engine(settings.database_url.get_secret_value())
+    sessions = create_session_factory(engine)
+    try:
+        if args.group == "topup":
+            from app.api.topups import payment_url
+
+            from app.core.payments import Payments
+
+            order = await Payments(sessions, settings).create(args.customer, None, args.amount)
+            print(f"order_id={order.id}")
+            print(f"payment_url={payment_url(settings, order)}")
+            return 0
+
+        from app.core.payment_report import reconcile_payments
+
+        start, end = beijing_day_range(args.date_from, args.date_to)
+        async with sessions() as session:
+            report = await reconcile_payments(session, start, end)
+        print(f"{args.date_from} .. {args.date_to} (Beijing time)")
+        for name in ("transactions", "orders", "topups", "reversals"):
+            total = getattr(report, name)
+            print(f"{name} count={total.count} amount_micro={total.amount_micro}")
+        for detail in report.reversal_details:
+            print(f"REVERSAL {detail}")
+        for difference in report.differences:
+            print(f"MISMATCH {difference}")
+        print(f"differences={len(report.differences)}")
+        return 1 if report.differences else 0
+    except GatewayError as exc:
+        print(f"error: {exc.message}", file=sys.stderr)
+        return 2 if exc.status_code < 500 else 1
+    except (ValueError, OverflowError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        await engine.dispose()
+
+
 async def main_async(argv: list[str] | None = None, database_url: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.group in ("topup", "payments"):
+        return await run_payments(args, database_url)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
     engine = create_engine(url)
     sessions = create_session_factory(engine)
