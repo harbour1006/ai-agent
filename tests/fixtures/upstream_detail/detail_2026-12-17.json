@@ -1,0 +1,59 @@
+{
+  "requestId": "reqId-afaed8c1d9da01ac6e974-26b45842-7",
+  "state": "OK",
+  "errorCode": null,
+  "errorMessage": null,
+  "body": {
+    "data": [
+      {
+        "requestId": "4a7b31ee-c4d8-9b00-bc59-2405ad019c33",
+        "taskId": null,
+        "inferenceName": "deepseek-v4.1-flash",
+        "apiKeyDeleted": false,
+        "ramUserName": null,
+        "poolId": "CIDC-RP-48",
+        "startTime": "2026-12-17 14:18:26",
+        "totalTokens": 61,
+        "promptTokens": 31,
+        "completionTokens": 30,
+        "thinkTokens": 0,
+        "noThinkTokens": 0,
+        "audioSeconds": null,
+        "videoSeconds": 0,
+        "imageCount": 0,
+        "characters": 0,
+        "implicitlyCacheTokens": 0,
+        "explicitCacheTokens": 0,
+        "cacheCreationInputTokens": 0,
+        "firstTokenCostTime": 260,
+        "statusCode": 200,
+        "callResult": true
+      },
+      {
+        "requestId": "d007529e-4790-9017-9b04-7766d607a732",
+        "taskId": null,
+        "inferenceName": "deepseek-v4.1-flash",
+        "apiKeyDeleted": false,
+        "ramUserName": null,
+        "poolId": "CIDC-RP-48",
+        "startTime": "2026-12-17 14:18:26",
+        "totalTokens": 61,
+        "promptTokens": 31,
+        "completionTokens": 30,
+        "thinkTokens": 0,
+        "noThinkTokens": 0,
+        "audioSeconds": null,
+        "videoSeconds": 0,
+        "imageCount": 0,
+        "characters": 0,
+        "implicitlyCacheTokens": 0,
+        "explicitCacheTokens": 0,
+        "cacheCreationInputTokens": 0,
+        "firstTokenCostTime": null,
+        "statusCode": 200,
+        "callResult": true
+      }
+    ],
+    "total": 2
+  }
+}

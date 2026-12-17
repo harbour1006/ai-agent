@@ -149,15 +149,56 @@ def test_parse_time(value: object, expected: datetime | None) -> None:
     assert rc.parse_time(value) == expected
 
 
-def test_load_details_finds_nested_list_and_coerces() -> None:
-    data = {"code": 0, "body": {"content": [_detail("a", promptTokens="10"), _detail("b")]}}
+REAL_EXPORT = Path(__file__).parent / "fixtures" / "upstream_detail" / "detail_2026-12-17.json"
+
+
+def real_export() -> dict:
+    """The owner's real API Explorer export (2026-12-17), apiKeyName removed."""
+    return json.loads(REAL_EXPORT.read_text(encoding="utf-8"))
+
+
+def export_of(*details: dict) -> dict:
+    """An export with the real envelope around the given records."""
+    data = real_export()
+    data["body"] = {"data": list(details), "total": len(details)}
+    return data
+
+
+def test_real_export_parses() -> None:
+    data = real_export()
+    # Regression: the envelope carries its own requestId; it is not a record.
+    assert data["requestId"].startswith("reqId-")
     details = rc.load_details(data)
-    assert [d.request_id for d in details] == ["a", "b"]
-    assert details[0].prompt_tokens == 10 and details[1].cached_tokens == 1792
-    with pytest.raises(rc.InputError):
-        rc.load_details({"body": []})
-    with pytest.raises(rc.InputError):
-        rc.load_details([_detail("a", promptTokens="many")])
+    assert [d.request_id for d in details] == [
+        "4a7b31ee-c4d8-9b00-bc59-2405ad019c33",
+        "d007529e-4790-9017-9b04-7766d607a732",
+    ]
+    first = details[0]
+    assert (first.prompt_tokens, first.completion_tokens, first.think_tokens) == (31, 30, 0)
+    assert first.cached_tokens == 0 and first.status_code == "200"
+    assert first.inference_name == "deepseek-v4.1-flash"
+    # "2026-12-17 14:18:26" is Beijing time.
+    assert first.start_time == utc(2026, 12, 17, 6, 18, 26)
+    start, end = rc.detail_window(details)
+    assert (start, end) == (utc(2026, 12, 17, 6, 8, 26), utc(2026, 12, 17, 6, 28, 26))
+
+
+def test_export_errors() -> None:
+    data = real_export()
+    with pytest.raises(rc.InputError, match="state"):
+        rc.load_details({**data, "state": "ERROR", "errorCode": "X"})
+    with pytest.raises(rc.InputError, match="one page"):
+        rc.load_details({**data, "body": {**data["body"], "total": 50}})
+    with pytest.raises(rc.InputError, match="empty"):
+        rc.load_details(export_of())
+    with pytest.raises(rc.InputError, match="duplicate"):
+        rc.load_details(export_of(_detail("a"), _detail("a")))
+    with pytest.raises(rc.InputError, match="not a number"):
+        rc.load_details(export_of(_detail("a", promptTokens="many")))
+    for bad in ({}, [], {"state": "OK", "body": []}, {"state": "OK", "body": {"data": [1]}}):
+        with pytest.raises(rc.InputError):
+            rc.load_details(bad)
+    assert rc.load_details(export_of(_detail("a", promptTokens="10")))[0].prompt_tokens == 10
 
 
 def _views(key: IssuedKey, *rows: dict) -> list[UsageRecord]:
@@ -173,12 +214,12 @@ def test_reconcile_classifies(db: Db) -> None:
     not_sent = _record(key, at, upstream_request_id=None, outcome="queue_timeout")
     est = _record(key, at, upstream_request_id="est", usage_source="estimated", prompt_tokens=1500)
     details = rc.load_details(
-        [
+        export_of(
             _detail("ok"),
             _detail("diff", completionTokens=30, thinkTokens=15),
             _detail("upstream-only"),
             _detail("est"),
-        ]
+        )
     )
     report = rc.reconcile(details, _views(key, ok, diff, ours_only, not_sent, est))
     assert report.matched == 3
@@ -204,12 +245,12 @@ def test_reconcile_script_end_to_end(
         _record(key, utc(2026, 12, 16, 10), upstream_request_id="outside-window"),
     )
     export = tmp_path / "detail.json"
-    export.write_text(json.dumps({"body": {"content": [_detail("match")]}}), encoding="utf-8")
+    export.write_text(json.dumps(export_of(_detail("match"))), encoding="utf-8")
     assert asyncio.run(rc.main_async([str(export)], database_url=db.url)) == 0
     out = capsys.readouterr().out
     assert "matched: 1  mismatches: 0  only ours: 0  only upstream: 0" in out
 
-    export.write_text(json.dumps([_detail("match", promptTokens=1)]), encoding="utf-8")
+    export.write_text(json.dumps(export_of(_detail("match", promptTokens=1))), encoding="utf-8")
     argv = [str(export), "--from", "2026-12-16", "--to", "2026-12-17"]
     assert asyncio.run(rc.main_async(argv, database_url=db.url)) == 1
     out = capsys.readouterr().out
@@ -217,3 +258,27 @@ def test_reconcile_script_end_to_end(
 
     export.write_text("{}", encoding="utf-8")
     assert asyncio.run(rc.main_async([str(export)], database_url=db.url)) == 2
+
+
+def test_reconcile_real_export(db: Db, capsys: pytest.CaptureFixture[str]) -> None:
+    """The real export against matching records: one exact match, one token mismatch, one
+    record of ours the upstream does not have."""
+    key = db.issue_key()
+    at = utc(2026, 12, 17, 6, 18, 25)
+    _insert(
+        db,
+        _record(
+            key, at, upstream_request_id="4a7b31ee-c4d8-9b00-bc59-2405ad019c33",
+            prompt_tokens=31, cached_tokens=0, completion_tokens=30,
+        ),
+        _record(
+            key, at, upstream_request_id="d007529e-4790-9017-9b04-7766d607a732",
+            prompt_tokens=31, cached_tokens=0, completion_tokens=29,
+        ),
+        _record(key, at, upstream_request_id="not-upstream", needs_reconcile=True),
+    )  # fmt: skip
+    code = asyncio.run(rc.main_async([str(REAL_EXPORT)], database_url=db.url))
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "matched: 2  mismatches: 1  only ours: 1  only upstream: 0" in out
+    assert "d007529e-4790-9017-9b04-7766d607a732" in out and "completion 29 != 30" in out

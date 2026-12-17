@@ -13,10 +13,15 @@ UPSTREAM_NOTES E1). Reported:
 Times are converted to UTC before any comparison. The window defaults to the export's own time
 span (±10 minutes); --from/--to (Beijing calendar days, inclusive) override it.
 
-[inferred] No sample export has been seen yet (docs/DECISIONS.md D-036): the record list is
-found by searching the JSON for objects with a "requestId"; field names follow UPSTREAM_NOTES
-§9; startTime may be "yyyy-MM-dd HH:mm:ss" (Beijing time), ISO 8601 with offset, or epoch
-seconds / milliseconds. Token fields may be numbers or numeric strings.
+Input format [measured, real export 2026-12-17, docs/DECISIONS.md D-044]:
+
+    {"requestId": "<id of the API call itself>", "state": "OK", "errorCode": null,
+     "errorMessage": null, "body": {"data": [<detail>, ...], "total": <n>}}
+
+The envelope's own "requestId" is NOT a usage record. Records are body.data[]; state must be
+"OK"; total must equal len(data) (otherwise the export is one page of several: export them all).
+startTime is "yyyy-MM-dd HH:mm:ss" in Beijing time (ISO 8601 with offset and epoch seconds /
+milliseconds are also accepted). Token fields may be numbers or numeric strings.
 Exit code: 0 when nothing needs attention, 1 otherwise, 2 on unusable input.
 """
 
@@ -24,7 +29,7 @@ import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -90,21 +95,29 @@ def parse_time(value: object) -> datetime | None:
     raise InputError(f"unsupported time: {value!r}")
 
 
-def _detail_dicts(node: object) -> Iterator[dict]:
-    if isinstance(node, dict):
-        if "requestId" in node:
-            yield node
-            return
-        for value in node.values():
-            yield from _detail_dicts(value)
-    elif isinstance(node, list):
-        for item in node:
-            yield from _detail_dicts(item)
+def detail_items(data: object) -> list[dict]:
+    """The usage records of an export (see the module docstring for the format)."""
+    if not isinstance(data, dict) or not isinstance(data.get("body"), dict):
+        raise InputError('not a usage-detail export: expected {"state", "body": {"data", ...}}')
+    if data.get("state") != "OK":
+        raise InputError(
+            f"the export reports state={data.get('state')!r}, errorCode={data.get('errorCode')!r}"
+        )
+    items = data["body"].get("data")
+    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+        raise InputError("body.data must be a list of records")
+    total = data["body"].get("total")
+    if total is not None and _int(total, "body.total") != len(items):
+        raise InputError(
+            f"body.total is {total} but the file has {len(items)} records: "
+            "this is one page of a larger result, export all pages"
+        )
+    return items
 
 
 def load_details(data: object) -> list[UpstreamDetail]:
     details = []
-    for item in _detail_dicts(data):
+    for item in detail_items(data):
         request_id = item.get("requestId")
         if not isinstance(request_id, str) or not request_id:
             raise InputError(f"invalid requestId: {request_id!r}")
@@ -122,7 +135,12 @@ def load_details(data: object) -> list[UpstreamDetail]:
             )
         )
     if not details:
-        raise InputError("no usage-detail records (objects with requestId) found")
+        raise InputError("the export contains no usage records (body.data is empty)")
+    duplicates = sorted(
+        {d.request_id for d in details if [x.request_id for x in details].count(d.request_id) > 1}
+    )
+    if duplicates:
+        raise InputError(f"duplicate requestId in the export: {duplicates[:5]}")
     return details
 
 
