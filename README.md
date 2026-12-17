@@ -1,6 +1,6 @@
-# 模型网关（阶段 3：计量与计价）
+# 模型网关（阶段 4：余额与扣费）
 
-OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额（只记账，不扣费）。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-3-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
+OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-4-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。
 
@@ -43,7 +43,8 @@ uv run alembic upgrade head          # 建表 / 升级（读取 DATABASE_URL）
 - `upstream_model`：发给上游的模型名，省略时与 `id` 相同。只有两者不同时，网关才改写请求体的 `model` 字段；
 - `upstream_url`：上游地址；
 - 可选 `upstream_account`（默认 `default`）、`max_concurrency`（覆盖默认闸门）、`gate_group`（几个模型共用一个闸门）；
-- **必填**单价（元 / 百万 token）：售价 `price_input`、`price_cached`、`price_output`，成本价 `cost_input`、`cost_cached`、`cost_output`。缺任何一项网关都拒绝启动。建议写成带引号的字符串（如 `"0.04"`）。
+- **必填**单价（元 / 百万 token）：售价 `price_input`、`price_cached`、`price_output`，成本价 `cost_input`、`cost_cached`、`cost_output`。缺任何一项、或任何一项超过 2 位小数，网关都拒绝启动。建议写成带引号的字符串（如 `"0.04"`）；
+- 可选 `default_max_tokens`（默认 2048）：客户没传 `max_tokens` 时注入的值，也用于预扣。
 
 > 如果本机设置了 `HTTP(S)_PROXY`，网关访问上游也会走代理（httpx 默认行为）。注意 httpx 不认 `NO_PROXY` 里 `127.*` 这类通配写法。
 
@@ -120,6 +121,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 | 模型在该 Key 的白名单内 | 403 `model_not_allowed` |
 | 该 Key 每分钟请求数（滑动窗口） | 429 `rate_limit_exceeded`，带 `Retry-After` |
 | 该 Key 同时进行中的请求数 | 429 `concurrency_limit_exceeded` |
+| 客户可用余额（余额 − 冻结）够预扣 | 402 `insufficient_quota` |
 | 上游并发闸门（每个"上游账号 + 模型"）：满了就排队，按客户轮流取，同一客户内先进先出 | 排队超时：429 `server_busy`，带 `Retry-After` |
 
 - 排过队的请求在转发前会再查一次 Key，期间被吊销的请求返回 401。
@@ -157,7 +159,7 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 
 ## 日志
 
-每个请求一行 JSON（logger `gateway.access`，事件 `chat_completion`），字段：`request_id`、`customer_id`、`key_id`、`queue_wait_ms`、`gate_outcome`（`passed` / `queued` / `timeout`，未到闸门为 null）、`upstream_request_id`（`x-modelverse-request-id`，其次 `x-request-id`）、`upstream_header_request_id`（原始 `x-request-id`）、`upstream_body_id`（响应体 `id`）、`requested_model`、`upstream_model`（实际发给上游的模型名）、`upstream_model_reported`（响应里的 `model`）、`response_model`、`stream`、`status`、`upstream_status`、`latency_ms`、`ttfb_ms`、`finish_reason`、`usage`（`prompt_tokens` / `completion_tokens` / `reasoning_tokens` / `cached_tokens` / `total_tokens`）、`outcome`、`error`、`tag`，上游出错时另有 `upstream_error_format`、`upstream_error_code`、`upstream_error_body`（脱敏、截断）。
+每个请求一行 JSON（logger `gateway.access`，事件 `chat_completion`），字段：`request_id`、`customer_id`、`key_id`、`queue_wait_ms`、`gate_outcome`（`passed` / `queued` / `timeout`，未到闸门为 null）、`hold_micro`、`charged_micro`、`balance_after_micro`、`available_micro`（仅 402 时）、`upstream_request_id`（`x-modelverse-request-id`，其次 `x-request-id`）、`upstream_header_request_id`（原始 `x-request-id`）、`upstream_body_id`（响应体 `id`）、`requested_model`、`upstream_model`（实际发给上游的模型名）、`upstream_model_reported`（响应里的 `model`）、`response_model`、`stream`、`status`、`upstream_status`、`latency_ms`、`ttfb_ms`、`finish_reason`、`usage`（`prompt_tokens` / `completion_tokens` / `reasoning_tokens` / `cached_tokens` / `total_tokens`）、`outcome`、`error`、`tag`，上游出错时另有 `upstream_error_format`、`upstream_error_code`、`upstream_error_body`（脱敏、截断）。
 
 - 流式 usage 取**最后一个带 usage 的块**，**不累加**。上游有两种形态：每块都带累计 usage，或者只有最后一块（`choices: []`）带 usage。
 - `cached_tokens`：先取 `prompt_cache_hit_tokens`，其次 `prompt_tokens_details.cached_tokens`，都没有记 0。
@@ -171,7 +173,30 @@ curl http://127.0.0.1:8000/v1/chat/completions \
 - **`usage_source`**：`upstream`（上游 usage）、`estimated`（本地估算：中日韩字符每个 0.5 token、其他 0.25，向下取整）、`none`。
 - **收费规则**：正常结束按 usage 收费，没有 usage 时按估算收费并记 ERROR；客户端在流式中途断开，按已见到的 usage 或估算收费；上游出错、中途断流、排队超时、未转发的请求金额为 0。完整规则见 `docs/DECISIONS.md` D-032。
 - **`needs_reconcile`**：为 true 的记录需要与上游明细核对。
-- **写库失败**：不影响响应，记 ERROR（`usage_record_write_failed`，带全部计费字段）并告警。
+- **写库失败**：不影响响应，记 ERROR（`settlement_failed`，带全部计费字段）并告警，然后自动重试（见下节）。
+
+## 余额与扣费
+
+余额按**客户**计算（同一客户的所有 Key 共用），单位是整数微元（1 元 = 1,000,000 微元）。所有资金变动都写入只追加的账本 `ledger_entries`，修正一律用冲正记录。
+
+- **预扣**：请求在进入上游闸门前冻结 `请求体字符数 × 输入价 + max_tokens × 输出价`（向上取整到微元）。客户没传 `max_tokens` 时，网关在请求体开头插入 `"max_tokens":<default_max_tokens>,`，其余字节不变。可用余额不够时返回 **402 `insufficient_quota`**，不转发。
+- **结算**：请求结束时，把上节算出的金额**四舍五入到微元**（每条只取整一次）。写用量记录、写扣费记录、扣余额、解除冻结在**同一个事务**里完成。金额为 0 的不写扣费记录；同一请求只会扣一次。
+- **实际费用超过预扣**（客户的 `max_tokens` 很小时可能发生）：全额扣费，余额可以变为负数，之后的请求返回 402，直到充值。
+- **结算失败**：不影响响应，记 ERROR 并告警，然后在后台最多重试 10 分钟；重试期间冻结保持。
+- **冻结回收**：网关启动时，以及运行中每分钟，会释放不属于任何进行中请求的冻结（记 ERROR `stale_hold_released`）。这一设计只适用于单实例。
+
+调账与查询（金额以元为单位，最多 6 位小数；原因和操作人必填）：
+
+```bash
+uv run python scripts/gwctl.py balance show --customer <customer_id>
+uv run python scripts/gwctl.py balance credit --customer <customer_id> --amount 100 --reason "线下转账 #123" --operator alice
+uv run python scripts/gwctl.py balance debit  --customer <customer_id> --amount 0.5 --reason "..." --operator alice
+uv run python scripts/gwctl.py ledger list --customer <customer_id> [--from 2026-12-01 --to 2026-12-31]
+uv run python scripts/gwctl.py ledger reverse <entry_id> --reason "..." --operator alice   # 每条只能冲正一次
+uv run python scripts/gwctl.py balance verify      # 余额 = 账本合计、冻结 = 冻结记录合计，不一致时退出码 1
+```
+
+新建的客户余额为 0，必须先 `balance credit` 才能调用。
 
 查询与对账：
 

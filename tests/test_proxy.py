@@ -206,14 +206,17 @@ def test_public_id_mapped_to_different_upstream_model(
     assert response.status_code == same.status_code == 200
 
     rewritten, untouched = fake_upstream.state.requests
-    # Only the model field changes when the public id differs from the upstream name.
+    # Only the model changes when the public id differs from the upstream name, plus the
+    # max_tokens the gateway adds when the client sent none (STAGE-4 decision 3).
     assert json.loads(rewritten.body) == {
         "model": "deepseek-v4.1-flash",
         "messages": [{"role": "user", "content": "hi"}],
         "x": 1.5,
+        "max_tokens": 2048,
     }
-    # Same name (any case): body forwarded byte-for-byte, model spelling included.
-    assert untouched.body == raw.replace(b"FLASH", b"Same-Name")
+    # Same name (any case): every byte of the client's body is kept, model spelling included;
+    # max_tokens is inserted right after the opening brace.
+    assert untouched.body == b'{"max_tokens":2048,' + raw.replace(b"FLASH", b"Same-Name")[1:]
 
     _, log = access_logs.wait(response.headers["x-request-id"])
     assert log["requested_model"] == "FLASH"

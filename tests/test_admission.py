@@ -250,9 +250,10 @@ async def _upstream_idle_timeout(client: httpx.AsyncClient) -> None:
         (_disconnect_mid_stream, "fake-slow_stream", {}),
         (_upstream_aborts, "fake-abort_stream", {}),
         # Only the timeout scenario gets a short idle timeout. httpx's read timeout also bounds
-        # the wait for the response headers, so a value this small would turn ordinary header
-        # latency under load into a 504 in the other scenarios.
-        (_upstream_idle_timeout, "fake-idle_stream", {"stream_idle_timeout": 0.05}),
+        # the wait for the response headers and the first chunk, so it must stay well above
+        # header latency under load (0.05 s was not), yet below the fake upstream's 1 s silence
+        # so that the timeout still happens between two chunks.
+        (_upstream_idle_timeout, "fake-idle_stream", {"stream_idle_timeout": 0.3}),
     ],
     ids=["client_disconnect", "upstream_abort", "upstream_timeout"],
 )
@@ -260,7 +261,7 @@ async def test_no_slot_leak_after_100_failures(
     gateway_factory, fake_upstream: FakeUpstream, scenario, model: str, overrides: dict
 ) -> None:
     gateway = gateway_factory(gate_default_concurrency=4, **overrides)
-    fake_upstream.state.slow_seconds = 0.5
+    fake_upstream.state.slow_seconds = 1.0
     async with gateway.async_client() as client:
         for _ in range(10):
             await asyncio.gather(*(scenario(client) for _ in range(10)))

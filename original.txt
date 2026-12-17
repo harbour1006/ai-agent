@@ -1,0 +1,1741 @@
+假如你是token运营/模型运营平台/模型中转站的的资深研究专家，目前市场上的模型中转站网站主要有哪些？
+
+我先查一下目前的市场情况，再给你梳理。
+
+把市场分成三类来看，它们的性质、风险和适用场景差别很大。需要先说明：网上的"横评"文章大多是 SEO 软文或带推广性质，下面的平台名单我只作为"市场上出现过的玩家"列出，不代表推荐或验证过。
+
+一、国际模型网关 / 聚合层（合规、海外）
+OpenRouter：行业标杆。2026 年 5 月完成 1.13 亿美元 B 轮，估值 13 亿美元，周处理 token 约 25 万亿。官方口径是400+ 模型、70+ 供应商，不同文章的模型数不一致，引用时需注意。 csdn nexos
+其他网关：NanoGPT、LiteLLM、Together AI、Portkey、TrueFoundry、Replicate、Vercel AI Gateway、Cloudflare AI Gateway。这批大多是开源自建或可观测性、治理型网关，并非单纯"卖 token"。Bifrost 和 Kong AI Gateway 也属于这一类。 digitalocean getmaxim
+企业自建的主流路线是 LiteLLM 这类开源网关，目的是降低对单一聚合平台的依赖。 merge
+二、国内合规 MaaS / 聚合平台（有资质、可开票）
+云厂商：阿里云百炼（自研 Qwen 加 100 多款第三方模型）、火山方舟（以豆包系列为主）、百度千帆（主打 Agent 编排）、腾讯云混元。 csdn
+中立聚合派：硅基流动和七牛云不绑自研模型，七牛云同时提供 OpenAI 与 Anthropic 双协议端点。硅基流动在 IDC 的公有云 MaaS 统计中进入前四，是唯一的创业公司。 csdn pedaily
+运营商系：移动 MOMA 有运营商背景，主要覆盖国内主流模型，国际模型接入有局限，适合合规要求高的国企和事业单位。这是你们自家体系的产品，值得单独对标。 csdn
+市场格局：2026 年上半年中国 MaaS 市场规模 106.3 亿元，火山引擎称份额 45.1% 排第一，阿里云则在大语言模型 MaaS 细分市场拿下第一。火山和阿里合计份额从 58.5% 升至 70.3%，头部集中度还在上升。智谱已升至第三。 huxiu huxiu
+三、民间"中转站"（真正通常被叫做中转站的那一类，灰色）
+常见名号：CSDN 横评里出现过的有CloudFusion、星链4SAPI、智谱云联、Gemini Hub、AetherProxy，另有词元之河（TokenRiver.ai）、302.AI。这些排名多为推广内容，我无法确认其中哪些是合规运营。 csdn csdn
+导航站：ProxyCC 这类站点收录 10 多家中转站做价格对比，平台自己也声明不对稳定性和服务质量负责。 github
+运作方式：批量注册或购买境外订阅账号形成"号池"，用海外服务器封装成标准 API，再低价转卖。价格约为官方的一折，每百万 token 约 1 元人民币。 chinanews unwire
+主要风险：
+模型调包：CISPA 审计 17 家代理，45.83% 没有运行其声称的模型。 tmtpost
+封号停摆：2026 年 3 月的协议升级引发封号潮，大批服务商因上游账号被封而停摆。 csdn
+数据泄露：提示词和源码会流经无数据保护义务的第三方服务器。 tomshardware
+法律风险：上海一名中转站站长因非法获取 API 被警方刑事拘留 37 天，行业正面临整治。 chinanews
+研判
+真正合规、可开票的是第一类和第二类，第三类的核心是账号套利，行业属性更接近"灰产供应链"而非平台。
+国内市场的竞争已从"模型多少"转向稳定性、协议兼容（尤其是 Claude Code 类 Agent 工具所需的 Anthropic 协议）、审计和开票。
+对政企场景，第三类不应用于任何涉及客户数据、标书或内部代码的业务。需要海外模型时，优先走官方或云厂商的正规通道；国产模型则优先考虑第二类。
+
+如果需要，我可以进一步做这几件事：对比移动 MOMA 与硅基流动、七牛云的产品定位，拆解中转站的成本与利润结构，或整理一份适合政企售前使用的选型矩阵。
+
+Sources:
+
+AI 中转站，面临整治"风暴"（中国新闻周刊）
+2026 年企业级 API 聚合平台横向梳理（CSDN）
+2026 年 AI 聚合 API 中转站横评（CSDN）
+云厂商大模型推理平台对比选型 2026 版（CSDN）
+硅基流动跻身中国 MaaS 市场第一梯队（Pedaily）
+一份报告、两个第一，阿里云和火山引擎在争什么？（虎嗅）
+API 灰色中转站，5% 价格买到 Claude 的代价（钛媒体）
+中转站灰色产业链报道（unwire.hk）
+Best OpenRouter alternatives to compare in 2026（nexos.ai）
+9 OpenRouter Alternatives（DigitalOcean）
+ProxyCC 导航站（GitHub）
+
+已这一类举例
+其他网关：NanoGPT、LiteLLM、Together AI、Portkey、TrueFoundry、Replicate、Vercel AI Gateway、Cloudflare AI Gateway。这批大多是开源自建或可观测性、治理型网关，并非单纯"卖 token"。Bifrost 和 Kong AI Gateway 也属于这一类。
+
+这些作为中转站，它们有一套它自己的计量规则，当它从第三方供应商拿模型，是怎么保证它自己的计量跟供应商的计量是一致的
+
+先纠正我上一条的一处归类：Together AI 和 Replicate 本质上是推理托管商，自己跑模型，不是转发别人的模型，Replicate 很多模型还按计算时长计费。它们没有"和上游对账"的问题，下面的讨论不适用于它们。
+
+先分清：谁在付钱给上游
+模式	代表	上游账单对象	计量不一致的后果
+BYOK / 自建	LiteLLM 自托管、Portkey、Cloudflare AI Gateway、Kong、Bifrost	你自己，用你自己的 Key	只影响看板准确性，不影响真实扣费
+托管转售	OpenRouter、NanoGPT、Vercel AI Gateway（用平台额度时）	网关，网关再向你收费	差异直接变成网关的亏损或客户的多付
+
+所以"保证一致"这件事，真正有压力的是第二类。
+
+核心做法：不自己数，直接采信上游返回的 usage
+以上游响应里的 usage 字段为准。 OpenAI 返回 prompt/completion tokens，Anthropic 返回 input/output tokens，还有缓存读写、推理 token 等分项。网关把这些原样记账，再乘以自己的价格表，所以和上游的口径天然对齐。
+流式响应是难点。 OpenAI 协议要求请求里带上流式用量选项才会在末尾返回 usage，Anthropic 则在流的开头和结尾事件里给出用量。成熟网关会强制注入相关参数，并解析最后一个事件。
+兜底才用本地估算。 上游没返回 usage、连接被中断或遇到不支持的模型时，才用 tiktoken 或对应分词器估算。LiteLLM 就有这套回退逻辑，但估算天然有误差。
+价格表单独维护。 LiteLLM 有公开的模型价格表，托管平台则自己维护。上游调价、长上下文阶梯价、批处理折扣没及时同步，就是最常见的"账对不上"。
+保存上游请求 ID。 每次调用记录上游返回的 ID，出现争议时可以逐条查证。OpenRouter 就提供按生成 ID 查询原生 token 数的接口。需要注意，它返回给用户的 token 数和实际计费用的原生 token 数口径可能不同，这点我是凭对其文档的印象说的，建议你核实一下。
+定期对账。 把网关内部账本和上游的账单或用量 API（OpenAI、Anthropic 都有管理端用量接口）做日级或月级核对，差异超阈值就告警。
+实践中容易出差的地方
+客户端中途断开： 上游仍可能按已生成内容计费，网关如果只在完整响应后才记账，就会漏记。
+失败重试和跨供应商故障转移： 失败的那次调用上游可能已经计费，但用户不该为此付钱，这部分网关自己吸收或单独处理。
+缓存 token： 缓存写入和缓存命中的单价不同，漏分项就会算错。
+推理 token： 部分模型的思考 token 计费但不在可见输出里，只能靠上游 usage 才能拿到。
+多模态和附加费用： 图片、音频、搜索工具调用常按不同规则计价。
+汇率、手续费和平台加价： 属于网关自身的商业设计，要和 token 计量分开看。
+和上一轮"灰色中转站"的关系
+
+灰色中转站的"倍率"本质是自定义计量层，用户既看不到上游真实账单，也没有对账机制，所以才会出现虚报用量、调包模型的问题。合规网关的区别是计量来源可追溯：有上游请求 ID、有分项 usage、有第三方账单可核对。
+
+如果你想验证某个中转站是否老实，可以用固定提示词多次调用，把返回的 usage 和本地分词器的估算值比较，长期偏差明显偏高就要警惕。
+
+我可以接着帮你做两件事：设计一套"网关计量与上游账单对账"的流程图，或写一个 Python 小脚本抽检中转站 usage 是否异常。你更需要哪个？
+
+设计一套"网关计量与上游账单对账"的流程图
+
+能实现上游供应商只是一个key，通过我的中转站分成多个key吗？
+
+可以，这是网关的基本功能，通常叫虚拟 Key（virtual key）或子 Key。 技术上没有难度，真正需要先想清楚的是上游条款和风险。
+
+技术实现
+
+网关对外发放自己的 Key（如 sk-gw-xxx），对内只持有一个或少量真实上游 Key：
+
+客户端带虚拟 Key 请求网关。
+网关校验虚拟 Key，查出它的归属、额度、可用模型和限速。
+网关把请求转发出去时换成真实上游 Key。
+响应返回后，按上一轮的计量流程，把用量记到这个虚拟 Key 名下。
+
+现成方案不需要自己造轮子：
+
+LiteLLM：有虚拟 Key 功能，可按 Key 设预算、限速、模型白名单，并支持团队和项目层级。
+Portkey：同样有虚拟 Key 和用量归因。
+New API / One API 类开源项目：国内中转站最常用的底座，自带令牌管理、额度和充值体系。
+
+虚拟 Key 一般可以配置这些维度：额度上限、每分钟请求或 token 限制、可调用模型、有效期、所属客户或部门。
+
+关键前提：上游条款
+
+这部分我没有逐家核实，需要你去看对应供应商的最新条款，我只说常见的情况：
+
+内部使用：公司内部把一个企业 Key 分给各部门、各项目，属于常规的成本归集和权限管理，一般没有问题。
+对外转售或让第三方使用：主流供应商（OpenAI、Anthropic 等）的使用条款通常限制转售、共享 Key 或向第三方提供访问，往往需要签署经销或合作协议。未经授权对外转售，是上一轮提到的灰色中转站的典型特征，也是被封号的主要原因。
+
+所以关键问题是：你的用途是内部分配，还是对外销售？不同答案对应的合规路径完全不同。涉及合同条款的部分，建议请法务确认，我不能替代法律意见。
+
+一个 Key 拆成多个的运营风险
+共享限额：所有虚拟 Key 共用上游同一个限速和配额，一个大用户可能把所有人挤掉，需要在网关层做公平调度。
+连带封禁：任何一个下游用户的违规内容，都可能导致整个上游 Key 被限制或封停。需要在网关层做内容审核和异常行为检测。
+身份追溯：上游账单只能看到网关这一个主体，无法区分真实用户。建议在转发时带上用户标识字段（OpenAI 的 user、Anthropic 的 metadata.user_id，具体字段名请以官方文档为准），出问题时便于排查。
+Key 泄露：真实 Key 只存在网关，不能下发。虚拟 Key 要能随时吊销和轮换，并做用量异常告警。
+对账口径：由于上游只有一个主体，网关内部明细账是唯一能拆分用量的依据，所以上一轮流程里"存上游请求 ID"和"定期与上游账单总额核对"就更重要了。
+针对你的场景的建议
+
+如果是政企内部的统一网关（给各部门、各项目分 Key），这是最稳妥的用法：每个部门一个虚拟 Key，设额度和模型白名单，用量日志留存审计，真实 Key 集中保管。如果要对外提供给其他客户，则应先和上游供应商或其授权渠道确认合作模式，再设计计费与合规流程。
+
+我可以接着帮你：写一份基于 LiteLLM 的虚拟 Key 配置示例，或者设计一套"按部门分 Key + 额度 + 审计"的方案。你想先看哪个？
+
+有哪些开源的工具我是直接可以商用的？按应用广度、友好性给个推荐排名，并说出为什么，谢谢
+
+Checking which open-source gateway licenses permit commercial use.
+
+我先核实这几个项目当前的许可证，因为开源协议经常变动，凭记忆容易出错。
+
+下面的排名综合了应用广度（生态、模型和协议覆盖）和友好性（上手、中文、运营功能）。"直接商用"只看代码许可证；对外转售的上游合规问题，上一轮已经说过。
+
+推荐排名
+
+1. LiteLLM：广度第一，最均衡
+
+许可证：仓库主体是 MIT，但 enterprise/ 目录单独适用商业许可证。除企业目录外的内容均为 MIT。 github
+为什么排第一：它被认为生态最大，对接的模型供应商超过一百家。虚拟 Key、预算管理、用量追踪、管理界面这些你需要的功能，官方当时承诺保留在开源版中。 dev github
+注意：这个承诺来自较早的公告，里面提到 SSO 已移入企业版。采用前请对照当前版本的 enterprise/ 目录，确认你要用的功能没被放进去。另外它基于 Python，高并发场景的性能上限不如 Go 类网关，不过这是对手方文章的说法，请以自己的压测为准。
+
+2. New API：对国内运营最友好，但许可证要小心
+
+许可证：AGPL-3.0。项目基于 One API 二次开发，原 One API 是 MIT；如果你的组织不接受 AGPLv3，或想避免其开源义务，可联系作者取得其他授权。 go
+为什么排第二：它提供中英等多语言界面、在线充值（易支付、Stripe）、按量计价、缓存计费、令牌分组和模型限制。它还支持渠道加权随机、失败自动重试、用户级模型限速，以及 OpenAI 与 Claude Messages 格式互转。这些对"分 Key、计费、对账"一步到位，中文文档和社区也最丰富。 go go
+注意：按我对 AGPL 的理解，如果你修改了代码，并让用户通过网络使用，就需要向这些用户提供修改后的源码。只是原样部署、不改代码，义务很轻。政企常常有"禁用 AGPL"的内部规定，请先问法务。原版 One API 是 MIT，更宽松，但我没有核实它目前的维护状态。
+
+3. Higress：K8s 环境下的政企友好选择
+
+许可证：Apache-2.0，基于 Istio 和 Envoy，并在 2026 年 3 月被 CNCF 接收为沙箱项目。 everydev
+为什么排第三：它在阿里云内部支撑通义百炼等核心 AI 应用。中文社区和背书都较强，适合已经在用云原生和服务网格的团队。 github
+注意：部署和运维比前两者重，开箱即用的充值、计费类功能不如 New API。
+
+4. Bifrost：性能和许可证最干净，但生态较新
+
+许可证：Apache 2.0。据第三方测评，开源部分的 Apache-2.0 不带例外，付费版是单独的发行版，需要授权文件。 github dev
+为什么排第四：它支持 23 家以上供应商，具备虚拟 Key 和多级预算控制，并自称在每秒 5000 请求下只增加约 11 微秒开销。 github
+注意：这些性能数据是项目方自己公布的，我没有独立验证。它比 LiteLLM 新，供应商覆盖和社区规模都小，中文资料也少。
+
+5. Apache APISIX / Kong：已有网关的团队再考虑
+
+许可证：APISIX 是 Apache 2.0。Kong 开源版同样被列为 Apache 2.0 许可。 apache dev
+为什么排第五：它们是通用 API 网关，加了 AI 插件。已经在用的话，直接扩展最省事，不用多引入一层代理。
+注意：部分高级 AI 功能可能需要企业版授权。对"虚拟 Key、按额度计费"这类场景，需要的定制开发比前几个多。 dev
+另外两个需要说明的
+Portkey 网关：我这次没有查到它的许可证原文，不给结论，采用前请自行核对 GitHub 上的 LICENSE。
+Open WebUI：它是聊天前端，不是网关。从 v0.6.6 起加入了品牌保护条款，不允许修改或去除其品牌标识。例外包括 30 天内最终用户不超过 50 人，或取得企业授权。所以要贴牌给客户使用，需要谈授权。 openwebui openwebui
+针对你的场景的建议
+内部统一网关（分部门 Key、额度、审计）：先选 LiteLLM，MIT 最稳妥，功能够用。
+需要充值、对外计费、中文运营后台：New API 最省力，但要先解决 AGPL 的合规问题。
+已有 K8s 和服务网格：考虑 Higress。
+
+许可证会变（上面 Open WebUI 和 LiteLLM 都有过调整），建议采购或立项前，让法务对你要用的具体版本做一次许可证核查。
+
+需要的话，我可以按你的场景，把 LiteLLM、New API、Higress 做成一张"功能 × 许可证 × 部署难度"对比表，方便你写选型报告。
+
+Sources:
+
+LiteLLM LICENSE
+LiteLLM 企业版目录公告
+New API v0.12.8 许可证说明
+New API 功能说明
+Higress 项目信息
+Higress GitHub
+Bifrost GitHub
+LiteLLM 与 Bifrost 许可证对比
+Apache APISIX AI Gateway
+Apache 2.0 许可的 AI 网关汇总
+开源 AI 网关对比
+Open WebUI 许可证说明
+
+如果是收费的呢，我可以用哪些产品
+
+我先核实几个主流付费产品的当前形态和定价方式。
+
+这个问题要先分清两种"买法"：一种是买网关软件或服务（你来运营中转站，上游 Key 和模型费用自己付），另一种是直接买模型聚合平台的 token（平台替你对接模型）。下面分类说明。需要提醒：价格类信息多来自第三方文章，其中不少出自竞品厂商（TrueFoundry），报价也因客户而异，只能作参考，以厂商正式报价为准。
+
+一、网关软件 / 服务（你自己运营中转）
+
+LiteLLM Enterprise
+
+在开源版基础上加 SSO、RBAC、审计日志和有 SLA 的支持，仍是自托管，基础设施由你负责。官方说明企业版按年度网关请求容量、部署架构和支持需求定价，不按 token 收费。
+第三方估算入门档约每月 250 美元，高档约每年 3 万美元，但这类价格并不标准化，需要向厂商确认。可经 AWS、Azure 市场采购，也可直接授权。
+适合想沿用开源版功能、又需要审计和 SSO 的团队。
+
+Portkey（托管 SaaS）
+
+按"记录的日志数"计费，而不是按请求数；模型费用另付给上游。有免费档（每月 1 万条日志），第三方估算生产规模可能达到每月 2000 到 1 万美元以上。
+企业版可选 VPC 或隔离部署，并带 SOC2、ISO27001 等合规认证，价格由正式报价单决定。
+偏可观测性，适合想少运维、重视日志分析的团队。
+
+Kong（企业版 / Konnect）
+
+企业版价格完全定制，需联系销售。SaaS 版按处理的请求量计费，这对 Agent 场景不太友好，因为一次用户提问可能触发多次计费请求。
+基于 token 的高级限流插件需要企业版。适合已经在用 Kong 的组织。
+
+TrueFoundry
+
+把 LLM、MCP、Agent 网关合在一个平台里。分档取决于使用量、用户数和功能深度，企业版需联系销售。
+注意：上面不少价格对比文章是它自己写的，立场偏向自己。
+
+Bifrost Enterprise：开源版之外的付费分发，需要授权文件，细节请向厂商了解。
+
+二、云厂商 AI 网关（托管，国内首选看阿里云）
+
+阿里云 AI 网关
+
+它是 Higress 的企业版，可代理大模型 API 和 MCP Server，核心能力包括模型路由、API-KEY 二次签发、AI 观测、AI 限流和安全防护。"API-KEY 二次签发"正对应你问过的"一个上游 Key 分成多个"。
+支持按消费者设置配额，单位可选 Token 或 Credits，到达阈值后由网关实时硬拦截，适合做预算管控。
+计费分两种：专享实例按"实例费 + 数据处理费 + 公网流量"收费，Serverless 按"请求 CU + 公网流量"收费，都支持按量或包年包月。
+适合已经在阿里云上、想要免运维的团队。
+
+Azure API Management / AWS API Gateway + Bedrock / Google Apigee
+
+都是把成熟的 API 管理平台扩展到 AI 流量。以 Azure 为例，网关费用单独计费，不含在模型 token 里，高吞吐和私网功能需要升到更高档位，月固定费用不低。
+对国内政企一般不是首选，更适合有海外业务的团队。
+三、模型聚合平台（直接买 token）
+
+中国移动 MoMA（你们自己的体系）
+
+官方发布称接入超 300 款模型，提供统一 API 网关、成本优先 / 效果优先 / 均衡优先三种智能路由，模型故障时可秒级切换。
+还提供"机密模型"服务，用硬件隔离实现"可用不可见"，面向政务、金融。流式实时计费，账单延迟不超过 1 分钟。
+计费方式包括按量、一次性资费包、Token 包月等。
+你在中国移动河北，如果目标是给政企客户提供模型接入，建议先确认内部对 MoMA 的渠道和合作政策，再决定是否自建。
+
+其他国内平台：硅基流动、七牛云、阿里云百炼、火山方舟等，上一轮已经介绍过。它们是买模型服务，不是买网关，适合没必要自己做中转的场景。
+
+怎么选
+你的情况	优先考虑
+内部统一网关，想少运维、国内合规	阿里云 AI 网关，或 MoMA
+想沿用开源方案，只补审计和 SSO	LiteLLM Enterprise
+重视日志与可观测性，团队小	Portkey 托管版
+已有 Kong 或云厂商 API 网关	在现有平台上扩展 AI 插件
+不想做中转，只要用上模型	直接买 MoMA 或其他国内聚合平台
+
+提醒一点：无论买哪种网关，它只解决"怎么分发和计量"，不解决上游授权问题。如果要对外转售境外模型，上游合规问题依然存在，付费软件不会替你承担。
+
+我可以接着帮你做一张"阿里云 AI 网关 / LiteLLM Enterprise / Portkey / MoMA"的功能与成本对比表，用于选型报告。需要吗？
+
+Sources:
+
+LiteLLM 官方定价
+LiteLLM 定价指南（TrueFoundry）
+LiteLLM Enterprise（TrueFoundry）
+Portkey 企业定价
+Portkey 定价指南（TrueFoundry）
+Kong 定价页
+Kong 定价分析（TrueFoundry）
+Kong AI Gateway 替代方案
+阿里云 API 网关 / AI 网关
+AI 网关计费说明
+AI 网关 FinOps 实践
+Azure AI Gateway 定价
+中国移动发布 MoMA（新华网）
+找模型，上 MoMA（中国日报网）
+以上游响应里的 usage 字段为准。 OpenAI 返回 prompt/completion tokens，Anthropic 返回 input/output tokens，还有缓存读写、推理 token 等分项。网关把这些原样记账，再乘以自己的价格表，所以和上游的口径天然对齐。
+流式响应是难点。 OpenAI 协议要求请求里带上流式用量选项才会在末尾返回 usage，Anthropic 则在流的开头和结尾事件里给出用量。成熟网关会强制注入相关参数，并解析最后一个事件。
+兜底才用本地估算。 上游没返回 usage、连接被中断或遇到不支持的模型时，才用 tiktoken 或对应分词器估算。LiteLLM 就有这套回退逻辑，但估算天然有误差。
+
+上面提到的这个，主要是我api调用模型的时候是这么个计量模式，如果我用coding plan调用模型呢？中转站怎么计量？
+
+先核实几家主流 Coding Plan 的计量规则和使用条款。
+
+先说结论： 用 Coding Plan 后，计量的性质变了。上游收的不再是"每个 token 多少钱"，而是"一个周期内给你多少额度"，所以我之前说的"以上游 usage 为准、和账单对账"只能部分适用。
+
+一、Coding Plan 的计量方式和 API 有什么不同
+
+各家并不统一，大致三种：
+
+请求 / prompt 次数制：阿里云百炼的 Coding Plan 以"请求次数"为统一计量核心，固定月费换月度请求额度，并设有 5 小时、周、月三层上限。GLM 个人套餐旧版按 prompt 计，每 5 小时和每周各有限额，官方说明一次 prompt 预计调用模型 15 到 30 次，次数只是预估值。
+积分制（token × 倍率）：GLM 在 2026 年 7 月 30 日改版，新版以 Token 消耗为基础折算积分。Atlas Cloud 的做法更直白：积分消耗等于输入 token 乘输入倍率，加输出 token 乘输出倍率。注意 GLM 的公告里新旧两套说法并存，具体以官网当前用量说明为准。
+窗口利用率制：Claude Pro / Max 是滚动 5 小时窗口加周上限，按消耗的 token 衡量而不是消息条数，额度在网页、桌面端和 Claude Code 之间共享。有开发者实测其用量接口返回的是 5 小时和 7 天两个窗口的利用率百分比，而不是 token 数。
+二、对网关计量的影响
+网关仍能记录 token，但那不是上游扣费口径。 上游扣的是次数、积分或窗口额度，换算权重由厂商掌握，并且会变。比如 GLM 就搞过夜间时段活动：指定模型不限量，其他 Agent 额度翻倍。你在网关里按 token 反推额度，必然和厂商对不上。
+对账对象变了。 没有"上游账单金额"可比，只能和厂商控制台的额度消耗、剩余额度比对。GLM 有用量统计页，阿里云订阅页能实时看额度消耗和明细。
+网关很难知道还剩多少额度。 拿不到权威余量时，只能靠本地估算计数，再用上游返回的限流报错兜底。这是估算，不是精确计量。
+三、一个更重要的问题：条款允不允许
+GLM：订阅权益仅限订阅者本人，明确禁止账号共享或多人使用。
+阿里云百炼：严格限定为交互式的人工编码，禁止后台自动化批量调用和多设备共享。它使用专属 Key（sk-sp- 开头）和专用 Base URL，与按量计费的凭据不互通，Key 禁止共享。
+
+所以结论很明确：把一个 Coding Plan 通过网关分给多个人用，违反上述条款。 个人自用时，网关只能起日志和观测作用，没必要为了计量而设计复杂流程。
+
+四、灰色中转站是怎么做的（仅说明原理）
+
+这就是上一轮提到的"订阅拆分"：把 Claude、Codex 等订阅账号做成号池，对外按 token 加"倍率"收费。民间讨论里常见的是充值汇率加分组倍率的定价方式。它们的上游成本是固定订阅费，没有"上游账单"可对账，客户看到的用量完全由中转站自己说了算。
+
+风险我之前已经讲过，这里补充几点：
+
+有站长自述，批量采购的官方席位放进号池，一天内就全部被封。
+部分渠道通过逆向 AI IDE 的内部接口获得额度，请求会被注入客户端自带的系统提示词。
+加上模型调包和数据被转卖的问题，不适合用于任何涉及业务数据的场景。
+五、如果你的目标是"团队用 Coding Plan"
+选厂商的团队版：GLM 有团队版用量额度，阿里云百炼有按 Credits 计费的 Token Plan 团队版（最低约每月 198 元）。具体价格以官网为准。
+如果需要按人、按项目分摊成本，更稳妥的做法是用 API 按量计费，再套 LiteLLM 或阿里云 AI 网关做虚拟 Key，这样计量和对账都清晰。
+
+你是想给自己用，还是给团队或客户用？告诉我场景，我可以按"合规可行"的方案帮你设计一套计量和成本分摊方案。
+
+Sources:
+
+GLM 老用户权益说明（智谱）
+GLM Coding Plan 使用政策
+GLM-5.3-Flash 使用活动
+GLM Coding Plan 概览
+阿里云百炼 Coding Plan 功能介绍
+百炼 Coding Plan Pro 解析
+百炼 Coding Plan 套餐说明
+Atlas Cloud Coding Plan 快速上手
+Claude Code 限额说明
+Claude 用量限制说明（Sand Labs）
+Claude Max 实测（DEV）
+V2EX：中转站产业链与计费
+V2EX：自建中转站号池被封
+V2EX：中转站常见套路
+
+先说自己用吧，我怎么通过中转站定某个厂商的coding plan，我看移动云好像只能通过官网定，你可以拿一个厂商的举例，解决了怎么定的问题，你再告诉我怎么计量token使用量
+
+我先查移动云有没有 Coding Plan、怎么订，再核实一个厂商的订阅和接入细节。
+
+先回答"怎么订"：订购不经过中转站
+
+Coding Plan 的订购、支付和发放专属 Key，都只能在厂商自己的官网或控制台完成。网关或中转站只负责"用"，没法替你"订"。所以移动云只能官网订是正常的，所有厂商都一样。我这次没有查到移动云 Coding Plan 的具体订购规则，你们内部渠道更清楚，下面以阿里云百炼为例。
+
+另外提醒：如果有第三方声称能"代订"或"代购"官方 Coding Plan，那通常是转卖账号或额度，属于前面说过的灰色渠道，不建议碰。
+
+以阿里云百炼为例：订购与接入
+
+订购前先看三条规则（官方文档）：
+
+仅限在编程工具里使用，禁止以 API 调用的形式用于自动化脚本、自定义应用后端或非交互批量调用，违规可能被暂停订阅或封 Key。
+套餐为订阅人专享，禁止共享。
+使用期间的模型输入和输出会用于服务改进与模型优化，订阅不支持退款。
+
+步骤：
+
+登录阿里云，进入百炼控制台，切换到华北 2（北京）地域，在"订阅管理 - Coding Plan"选择套餐并支付。第三方介绍里 Lite 约 40 元每月、Pro 约 200 元每月，但常有限量抢购和活动价，以下单页为准。
+订阅后在订阅详情里获取专属 API Key 和 Base URL。这套凭据与百炼按量计费的 Key 不互通，不能混用。
+在编程工具里配置。以 Claude Code 为例，在 ~/.claude/settings.json 写入：
+json
+{
+  "env": {
+    "ANTHROPIC_AUTH_TOKEN": "你的Coding Plan专属Key",
+    "ANTHROPIC_BASE_URL": "https://coding.dashscope.aliyuncs.com/apps/anthropic",
+    "ANTHROPIC_MODEL": "<套餐支持的模型名>"
+  }
+}
+
+模型名请以官方"支持的模型"列表为准，并按文档把 ~/.claude.json 里的 hasCompletedOnboarding 设为 true。
+
+再说"怎么计量 token"
+
+先分清两个数：token 数（你自己想分析的用量）和额度消耗（厂商扣你的次数或积分）。百炼按"实际模型调用次数"扣额度，简单任务约 5 到 10 次，复杂任务可达 10 到 30 次以上，所以这两个数不等价。建议两个都看。
+
+方案 A：客户端本地统计（推荐，不改变链路）
+
+用 ccusage 读取 Claude Code 本地的 JSONL 日志，可以按日、月、会话和 5 小时窗口汇总，区分缓存读写 token，支持 --json 导出和按模型拆分。
+局限：只统计本机日志，多设备需要自己同步；不含 Web Search 等工具调用的用量；金额栏是按 Claude 的价格表估算的，我没有验证它对国产模型的显示，建议只看 token 数，忽略美元金额。
+
+方案 B：本地自建 LiteLLM 网关记账
+
+Claude Code 通过 ANTHROPIC_BASE_URL 指向 LiteLLM 即可，LiteLLM 能按虚拟 Key、标签和客户维度记录用量，并设预算与限速。它需要 PostgreSQL 存储虚拟 Key 和日志。
+重要风险：百炼条款允许的是"在编程工具里使用"，把网关夹在中间算不算违规，条款没有明说，我也没查到官方解释。LiteLLM 官方有 Claude 订阅的接入教程，但我没找到针对国产 Coding Plan 的教程，把厂商的 Base URL 配成上游是我按 LiteLLM 通用用法推断的，没有验证。个人自用只为记账，我建议先咨询厂商客服，没有明确答复前优先用方案 A。
+
+额度侧：看厂商控制台
+
+百炼控制台可以查看实际使用量和剩余额度。腾讯云等同类套餐也是按"每 5 小时、每周、每月最多多少次请求"限额。
+请求次数需要另外统计：本地方案要自己数日志里的调用条数，LiteLLM 的请求日志则可以直接得到。
+小结
+
+个人自用推荐这样组合：官网订购 → 工具直连厂商 → ccusage 看 token → 厂商控制台看额度。只有当你需要按项目或按人分摊成本时，才值得上网关，而且那时更适合换成按量 API + LiteLLM，计量和对账都清晰，也不踩 Coding Plan 的条款。
+
+如果你告诉我主要用哪个编程工具（Claude Code、Cursor 还是 Qwen Code），我可以把本地统计的具体命令和日志位置梳理成一份清单。
+
+Sources:
+
+阿里云百炼 Coding Plan 概述与订阅须知
+百炼 Coding Plan 快速开始
+百炼 Claude Code 配置
+百炼 Claude Code 配置（国际站，含 onboarding 设置）
+百炼 Coding Plan 订阅套餐说明
+菜鸟教程：Coding Plan 套餐与价格
+腾讯云 Coding Plan 概述
+ccusage（GitHub）
+ccusage（npm）
+Claude Code 通过 LLM 网关接入
+LiteLLM：Claude Code 成本追踪
+LiteLLM：Claude 订阅接入教程
+
+只有当你需要按项目或按人分摊成本时，才值得上网关，而且那时更适合换成按量 API + LiteLLM，计量和对账都清晰，也不踩 Coding Plan 的条款。
+
+这句话啥意思，意思是我用网关也记不到coding plan的量是吗
+
+不是"记不到"，而是"记得到一部分，但意义有限，而且有条款风险"。拆开说：
+
+网关能记到的
+
+每次请求的输入、输出 token 数、模型名、时间、请求次数。这些来自上游响应里的用量字段，技术上网关照样能记（前提是厂商的兼容接口返回了这些字段，我没有逐家验证）。
+
+网关记不准、记不到的
+
+厂商实际扣掉的额度。 Coding Plan 扣的是"调用次数"或"积分"，换算权重由厂商定，还会随模型、时段、活动变化，你从 token 数反推不出来。
+剩余额度。 这个只有厂商控制台知道，网关拿不到。
+
+那句话真正想说的是另一件事：分摊成本
+
+Coding Plan 是固定月费，没有"每个 token 多少钱"。你按项目或按人把月费按用量比例分摊，得到的是一个估算，不是真实成本。
+更关键的是，套餐是订阅人专享、禁止共享的。"按人分摊"意味着多人在用，这本身就违反条款。
+按量 API 则不同：每个 token 都有明确单价，网关按虚拟 Key 记账，和上游账单能对上，也没有共享问题。所以要做分摊，应该换成按量 API。
+
+放到你的情况（只是自己用）
+
+想知道自己用了多少 token：本地的 ccusage 就够了，不必上网关。
+想知道额度还剩多少：看厂商控制台。
+本地网关夹在中间是否违反"仅限编程工具使用"的条款，官方没有明确说明，我也没查到答复，所以才建议不要为了记账多加这一层。
+
+简单说：自己用，用 ccusage 加控制台；需要分摊，换按量 API 加 LiteLLM。
+
+用户直接通过官方定coding plan，然后在编程智能体使用，根本就没经过中转站，那中转站怎么获取数据？
+
+你说得对，我前面的说法容易让人误解，这里澄清一下。中转站只能看到经过它的流量。 你官方订购后，让编程工具直连厂商，请求根本不经过中转站，它自然什么数据都拿不到。
+
+所以要分清三种情况：
+
+直连厂商（你说的情况）：没有中转站参与，用量数据只能从两处来：
+本地客户端日志（如 ccusage 读 Claude Code 的日志）；
+厂商控制台里的额度消耗。
+自己搭一个网关，并把工具的 Base URL 改指向它：请求先到网关，网关再用你的 Coding Plan Key 转发给厂商。这样网关才能记录每次请求的 token 数和次数。但这是"主动绕一层"，而且前面说过，这样做是否违反"仅限编程工具使用"的条款不明确。
+别人的中转站要处理你的 Coding Plan 流量：它必须持有你的专属 Key，或者持有它自己的订阅账号。前者等于把 Key 交给第三方，条款禁止共享；后者就是前面说的账号池灰色模式。
+
+所以这个问题的答案是：用 Coding Plan 的个人场景，本来就不需要也不该有中转站，计量靠本地日志和厂商控制台就够了。 只有当你需要对多人统一计量、统一管理 Key 时，网关才有意义，而那应该基于按量 API，而不是 Coding Plan。
+
+如果我想开发这个中转站，应该怎么个路径，整体想从功能由少到多的路径来
+第一步是不是需要先写需求文档，
+我如果用vibe coding的模式，是不是不用谢需求文档了，我需要先写个什么文档，然后把文档给到相应智能体，然后进行智能体就可以给我开发了
+
+先回答你的核心疑问：vibe coding 不是不写文档，而是写更短、更精确的文档
+
+智能体没有上下文，不会知道你的"中转站"要做到什么程度、不做什么。没有文档，它就会自己发挥，而计量、计费这类涉及金额的逻辑，最怕它自己发挥。所以文档仍然要写，只是不用传统几十页的需求文档，而是给智能体看的短文档。
+
+建议准备的四份文档
+一页纸需求说明（PRD）：目标场景、谁用、非目标、MVP 边界、成功标准。这是你自己写的，不要让智能体替你定范围。
+架构与技术决策：技术栈、数据模型、接口协议、部署方式。这份可以让智能体起草，你来审。
+分阶段任务清单：每个阶段一个小文档，写清功能和验收标准。
+智能体规则文件（如 CLAUDE.md 或 AGENTS.md）：项目简介、目录结构、运行和测试命令、编码红线。
+
+顺序是：先自己写 1，再让智能体帮你生成 2 和 3，你审核后再逐阶段开发。不要一次把所有文档丢过去让它全做完，一次只给一个阶段。
+
+从少到多的开发路径
+阶段	功能	验收标准
+1 最小代理	单上游、OpenAI 兼容透传，支持流式输出，请求日志	官方 SDK 只改 base_url 就能调通，流式正常
+2 虚拟 Key	发放、吊销虚拟 Key，鉴权，限速，模型白名单	吊销后立即失效，超限返回正确错误
+3 计量	解析 usage（含流式末尾），价格表，明细账，记录上游请求 ID	用模拟上游验证：token 数、金额与预期一致
+4 额度	预算扣减，余额不足拦截，手工调账	并发请求下额度不超扣、不漏扣
+5 多上游	多渠道、权重、失败重试、故障转移，协议转换	一个上游故障时请求自动切换，且不重复计费
+6 对账审计	每日对账脚本，差异告警，审计日志	能发现人为制造的差异
+7 管理后台	Key、用量、价格表、渠道的管理页面	不用改代码就能完成日常运营操作
+8 企业能力	多部门、SSO、发票、告警、高可用	按实际需求再定
+
+这个顺序的关键是：先把计量做对（阶段 3），再做后台界面（阶段 7），否则界面再漂亮，数据也是错的。
+
+实操建议
+先别从零造轮子。 阶段 1 到 3 可以先用 LiteLLM 跑通，验证你的需求是否真的成立，再决定哪些部分需要自研。如果最终要自研，Python（FastAPI）加 React 后台是比较顺手的组合。
+每个阶段的工作流：让智能体先读文档并给出计划，你确认后再写代码，写完先跑测试再汇报。
+用模拟上游做测试。 写一个假的模型服务返回固定 usage，用它验证计量，不用花真钱。
+几个高风险点要写进规则文件：金额用 Decimal 而不是浮点数、额度扣减要原子化、Key 加密存储、日志默认不记录提示词明文、价格表必须带版本号。
+合规前提：上游使用官方按量 API Key；如果要对外转售，需要先确认上游授权。
+一页纸 PRD 的骨架
+目标与场景：谁用，解决什么问题（例：内部各部门共用上游 Key，按部门计量）
+非目标：本期不做什么（例：不做充值、不做对外转售）
+上游与协议：先支持哪家、哪种协议
+成功标准：可检验的结果（例：用量与上游账单偏差在约定范围内）
+约束：技术栈、部署方式、安全要求
+
+你的使用场景是内部使用，还是未来要对外提供？这个答案会决定阶段 4 之后要不要做充值和多租户。你告诉我，我可以直接帮你写好 PRD 初稿、AGENTS.md 和阶段 1 的任务文档，你拿去就能交给智能体开发。
+
+我是要对外提供的，且最终是要做充值，做对外转售的，上游用移动云moma
+按使用量计费
+用api接入示例为
+# streaming: 流式请求示例
+import requests
+
+url = "https://moma.cmecloud.cn/v1/chat/completions"
+# 请替换为你的实际API密钥
+api_key = "<API_KEY>"
+
+headers = {
+    "Authorization": f"Bearer {api_key}",
+    "Content-Type": "application/json"
+}
+
+data = {
+    "model": "qwen/qwen4-max",
+    "messages": [
+        {
+            "role": "user",
+            "content": "你好，请介绍一下你自己"
+        },
+        {
+            "role": "system",
+            "content": ""
+        }
+    ],
+    "max_tokens": 4096,
+    "stream": True,
+    "temperature": 0.7,
+    "top_p": 0.9
+}
+
+response = requests.post(url, headers=headers, json=data, stream=True)
+
+if response.status_code == 200:
+    print("请求成功！")
+    for line in response.iter_lines():
+        if line:
+            print(line.decode("utf-8"))
+else:
+    print(f"请求失败，状态码: {response.status_code}")
+    print(response.text)
+
+# non-streaming: 非流式请求示例
+import requests
+
+url = "https://moma.cmecloud.cn/v1/chat/completions"
+# 请替换为你的实际API密钥
+api_key = "<API_KEY>"
+
+headers = {
+    "Authorization": f"Bearer {api_key}",
+    "Content-Type": "application/json"
+}
+
+data = {
+    "model": "qwen/qwen4-max",
+    "messages": [
+        {
+            "role": "user",
+            "content": "你好，请介绍一下你自己"
+        },
+        {
+            "role": "system",
+            "content": ""
+        }
+    ],
+    "max_tokens": 4096,
+    "stream": False,
+    "temperature": 0.7,
+    "top_p": 0.9
+}
+
+response = requests.post(url, headers=headers, json=data)
+
+if response.status_code == 200:
+    print("请求成功！")
+    print(response.json())
+else:
+    print(f"请求失败，状态码: {response.status_code}")
+    print(response.text)
+
+用工具接入示例为
+URL
+https://moma.cmecloud.cn/v1/messages
+模型ID
+qwen/qwen4-max
+该工具当前提供官方文档跳转，按文档配置 Base URL、API Key 和模型 ID 即可完成接入。
+
+可以帮我写PRD 初稿、AGENTS.md 和阶段 1 的任务文档了，谢谢
+
+我先把三份文档写出来：需求文档（PRD）、给智能体看的 AGENTS.md，以及阶段 1 的任务文档。
+
+三份文档已经发给你：PRD.md、AGENTS.md 和 STAGE-1-TASKS.md。
+
+使用方式：新建项目目录，把这三份文件放进去，让智能体先读 PRD.md 和 AGENTS.md，再按 STAGE-1-TASKS.md 先出实现计划，你确认后再让它写代码。阶段 1 做完并验收，再让我帮你写阶段 2 的任务文档。
+
+几点需要你留意：
+
+技术栈是我的默认假设：Python、FastAPI、PostgreSQL、Redis、uv，后台用 React。如果你想换，改 AGENTS.md 即可。
+PRD 第 5 节是前置条件，不是开发阻塞项。 阶段 1 到 3 可以先开发，但在 MoMA 转售授权和对外服务合规（备案、资质、内容安全、财税）确认之前，不要公网开放，也不要做充值（阶段 5）。这些要由你联系法务和业务方确认，我无法替你判断。
+上游行为我没有假设：你给的示例只说明了接口和鉴权方式。流式是否返回 usage、错误格式、有没有上游请求 ID 等，阶段 1 的探测脚本（T1.6）会负责查明，你需要用真实 Key 手动跑一次，结果写入 docs/UPSTREAM_NOTES.md，阶段 3 的计量要依赖它。
+PRD 第 10 节的待决策清单（定价、usage 缺失时是否扣费、断开后怎么计费等）我先给了默认处理，你有想法可以直接改。
+PRD
+文档
+·MD
+AGENTS
+文档
+·MD
+STAGE 1 TASKS
+文档
+·MD
+
+PRD中为啥还有这种待确认的
+4. 上游接口事实（来自负责人提供的官方示例，其余均为待确认）
+
+基础地址：https://moma.cmecloud.cn
+OpenAI 风格对话接口：POST /v1/chat/completions，Bearer 鉴权，支持 stream: true/false，模型 ID 形如 qwen/qwen4-max。
+Anthropic 风格消息接口：/v1/messages（供编程工具接入使用）。
+待确认（阶段 1 的探测任务负责查明，结果写入 docs/UPSTREAM_NOTES.md）：
+流式响应是否在末尾返回 usage，是否需要额外请求参数（如 stream_options）。
+/v1/messages 返回的 usage 字段结构。
+错误响应的状态码与 body 格式。
+是否返回上游请求 ID（响应头或 body）。
+是否有模型列表接口、限流规则（QPS / TPM）、并发上限。
+各模型的计费口径（输入 / 输出 / 缓存 / 推理 token 是否分项计价）。
+
+我给智能体的时候需要把这块明确了以后再给吗？
+
+不是必须先确认完才能给智能体，但能先补的建议先补。
+
+为什么还有"待确认"： 你给我的只有请求示例（地址、鉴权、请求体），没有响应示例，所以我不知道 MoMA 实际返回什么：usage 长什么样、流式末尾有没有 usage、错误怎么返回、有没有请求 ID、怎么限流、怎么计价。这些我没法替你编。如果在 PRD 里写成"已知"，智能体就会照着一个假设去写计量代码，这比标"待确认"危险得多。
+
+这些事项里，哪些会阻塞阶段 1：
+
+不阻塞。 阶段 1 只做透传，不解析也不入账，不依赖这些信息。直接把现在的三份文档交给智能体开始阶段 1 是可以的。
+这些信息真正起作用的是后面：限流规则影响阶段 2，usage 结构和计价口径影响阶段 3。
+
+我的建议：先查文档，再让探测脚本补充验证。
+你在中国移动，能直接看到 MoMA 的官方 API 文档和计费说明，比用脚本探测更快、更准，也不花钱。请把下面这些内容整理出来（不要包含真实 Key）：
+
+非流式响应的完整 JSON 示例，尤其是 usage 部分。
+流式响应的最后几个数据块示例，确认末尾是否带 usage，以及是否要加额外参数。
+/v1/messages 的响应示例，重点是 usage 字段。
+错误响应示例，包含状态码（Key 错误、模型不存在、余额不足、限流）。
+限流与并发说明（QPS、TPM 等）。
+各模型的计价表，以及缓存、推理 token 是否单独计价。
+是否提供上游请求 ID，在哪里返回。
+
+拿到后怎么用：
+
+你把这些内容贴给我，我把 PRD 第 4 节改成"已确认事实"，并同步更新 AGENTS.md 和阶段 1 任务。
+阶段 1 的探测脚本仍然保留，但目的变成"验证文档与实际行为是否一致"，文档没写清的部分才靠它补充。
+
+如果你暂时拿不到这些，也不用等：先让智能体做阶段 1，探测脚本跑出来的结论，同样能填上这些空白。
+
+粘贴的文本
+
+API调用错误码
+更新时间：2026/11/12 产品信息
+错误码
+1.1 HTTP 状态码总览
+
+HTTP 状态码    错误类型    触发场景
+400    Bad Request    请求参数错误
+401    Unauthorized    API Key 为空或非法
+403    Forbidden    认证失败/无权限
+404    Not Found    模型未找到
+405    Method Not Allowed    请求方法和要求不匹配
+429    Too Many Requests    请求限流
+429    Quota Exceeded    配额耗尽
+502    Bad Gateway    网关转发错误
+503    Service Temporarily Unavailable    网关外部依赖异常
+504    Gateway Timeout    模型推理超时
+1.2 详细错误场景
+
+400 - 请求错误
+错误消息    触发条件
+save error: empty params    路由配置保存时参数为空
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "BAD_REQUEST",
+  "errorMessage": "save error: empty params"
+}
+
+401 - 未授权
+错误消息    error.type    触发条件
+api key or user id illegal    UNAUTHORIZED    API Key 为空（Header 中无 Authorization）
+响应格式：
+
+{
+  "error": {
+    "message": "api key or user id illegal",
+    "type": "invalid_authentication_error"
+  }
+}
+
+403 - 禁止访问
+错误消息    error.type    触发条件
+api key is invalid    invalid_authentication_error    API Key 不在数据库中
+Illegal ApiKey    invalid_authentication_error    用户信息未找到
+免费额度已用完，如需继续使用请前往订购，订购地址：{url}    invalid_authentication_error    签约用户免费额度耗尽
+免费额度已用完，建议开通 Coding Plan，开通地址：{url}    invalid_authentication_error    Coding Plan 用户免费额度耗尽
+暂未订购该模型或资源包，如需继续使用请前往订购，订购地址：{url}    invalid_authentication_error    未签约用户无可用资源包/模型订阅
+请签约后使用免费模型    invalid_authentication_error    未签约用户无可用资源
+响应格式：
+
+{
+  "error": {
+    "message": "具体错误消息",
+    "type": "invalid_authentication_error"
+  }
+}
+
+404 - 未找到
+错误消息    error.type    触发条件
+Model Not Found    not_found_error    输入模型不存在
+响应格式：
+
+{
+  "error": {
+    "message": "Model Not Found",
+    "type": "not_found_error" 
+  }
+}
+
+405 - 方法不被允许
+错误消息    触发条件
+请求方法不允许    请求方法和要求不匹配
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Method Not Allowed",
+  "errorMessage": "请求方法不允许"
+}
+
+429 - 请求限流
+错误消息    触发条件
+Too Many Requests in a short period, please try again later`    用户对某模型的请求频率超过限制
+响应格式（限流专用）：
+
+{
+  "timestamp": 1620000000000,
+  "status": 429,
+  "error": "Too Many Requests",
+  "message": "Too Many Requests in a short period, please try again later",
+  "path": "/v1/chat/completions"
+}
+
+502 - 网关错误
+错误消息    触发条件
+自定义消息    网关转发上游失败
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "BAD_GATEWAY",
+  "errorMessage": "具体错误消息"
+}
+
+503 - 服务暂时不可用
+错误消息    触发条件
+服务暂时不可用，请稍后重试    网关外部依赖异常
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Service Temporarily Unavailable",
+  "errorMessage": "服务暂时不可用，请稍后重试"
+}
+
+504 - 模型推理超时
+错误消息    触发条件
+服务端响应超时，请稍后重试    推理耗时超限
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Gateway Timeout",
+  "errorMessage": "服务端响应超时，请稍后重试"
+}
+
+我给你这些够了吗？不够的话还需要给什么？
+
+结论：够开始阶段 1，但还不够做计量（阶段 3）和上线。 这两份文档回答了我之前清单里的一部分，同时暴露了几个会改变设计的问题。
+
+已经解决的
+非流式响应的 usage 只有 prompt_tokens、completion_tokens、total_tokens，文档里没有缓存和推理 token 分项。
+错误码的状态码与响应格式有了（但有问题，见下）。
+限流有了部分数据：DeepSeek-V4.1-Flash 系列默认 1000 万 TPM、300 RPM，政企客户可申请扩容。
+文档暴露的、需要改设计的问题
+上游不是一个固定地址。
+按量调用用 zhenze-huhehaote.cmecloud.cn。TPM 预留用 moma.cmecloud.cn，且要用专属模型 code。DeepSeek-V4.1-Flash-1017 用 vip.moma.cmecloud.cn。同一个模型在不同资源池的地址还不同。
+你之前给我的示例用的是 moma.cmecloud.cn 加 qwen/qwen4-max，按这份文档，那是 TPM 预留地址，或者来自另一份文档。你说要按量计费，需要确认到底用哪一个。
+结论：渠道层要做"模型到上游地址"的映射，不能写死一个 base URL。
+限流是上游账号级，而且很小。 300 RPM 对转售几乎一定不够，所有客户还共享这一个额度。"全局上游限流加按 Key 公平分配"必须从阶段 9 提前到阶段 2。
+错误体有三种格式。 一种是 OpenAI 风格的 error 对象，一种是 {state, errorCode, errorMessage}，还有 Spring 风格的 429。另外 401 的表格里 error.type 与示例不一致。
+PRD 里"错误原样透传"要改成"统一转换为 OpenAI 风格"。
+403 的消息里带上游的订购地址和"免费额度已用完"等字样，不能给我们的客户看。这类错误意味着我们自己的上游账号出了问题，应该告警，并对外返回 503。
+enableReasoningContent 是自定义请求头， 阶段 1 要加入白名单透传。文档对支持它的模型前后矛盾：一处说只有 14b 和 32b，另一处还加了 1.5b 和 7b。
+messages 规则与你之前的示例冲突。 文档规定只有 messages[0] 能是 system，最后一条必须是 user。你之前给的示例里 system 排在 user 之后。我在阶段 1 里写的"不要改示例里的空 system 消息"这个假设不可靠，需要用真实 Key 验证上游怎么处理。文档里的 400 示例是路由配置保存，不是请求参数错误，所以参数错误的返回格式仍然未知。
+max_tokens 默认 2048， V3-0324 最大 16K。这对阶段 4 的预扣有用。
+还缺的信息（按紧迫度）
+
+阶段 1 到 2 之前：
+
+流式响应的真实样例： 用 curl 打一次，贴出最后几个数据块和完整响应头，用来确认末尾有没有 usage，以及有没有上游请求 ID。这是最关键的。
+限流口径： 是按用户还是按 Key 限；同一账号下能否建多个 Key；能否用多个账号；扩容上限是多少；TPM 预留是否更适合转售。
+你实际要上架的模型清单： 以及各自对应的地址。这份文档只覆盖 DeepSeek，Qwen、Kimi、GLM 等的文档没给。
+
+阶段 3 到 4 之前：
+
+价格表： 各模型的输入 / 输出单价；联网搜索是否额外收费；长上下文是否阶梯计价；R1 类模型的思考内容是否计入 completion_tokens 并计费。
+余额与欠费规则： 预付还是后付；余额不足时返回什么。文档里 429 配额耗尽只列了名称，没有响应格式。
+
+阶段 6 到 7 之前：
+
+/v1/messages 接口文档。
+账单或用量的查询、导出方式： 有没有 API，粒度是按 Key、按模型还是按天。这决定对账怎么做。
+
+另外，转售授权和合规确认依然是需要你线下推进的事。
+
+下一步
+
+请把"阶段 1 到 2 之前"这一层补给我，注意不要包含真实 Key。我再统一更新 PRD、AGENTS.md 和阶段 1 任务文档。如果你想现在就开工阶段 1，告诉我，我先按已知信息改一版：加入多上游地址映射、错误统一转换、自定义头透传，并把限流提前到阶段 2。
+
+我把问题问清楚，然后再下一步给你提供信息
+
+1、流式响应的真实样例： 用 curl 打一次，贴出最后几个数据块和完整响应头，用来确认末尾有没有 usage，以及有没有上游请求 ID。这是最关键的。
+
+这个问题怎么用curl打，请给我说清楚，我照着操作
+
+2、限流口径： 是按用户还是按 Key 限；同一账号下能否建多个 Key；能否用多个账号；扩容上限是多少；TPM 预留是否更适合转售。
+
+这个问题是什么意思？
+
+3、余额与欠费规则： 预付还是后付；
+预付和后付有什么不同，请详细说明
+
+问题 1：怎么用 curl 把流式响应打出来
+
+目的是拿到三样东西：流式输出的最后几个数据块、完整响应头、非流式的完整响应。下面照着做，每次只用很少的 token，费用基本可以忽略。
+
+第 0 步：把 Key 放进环境变量（不要把 Key 直接写进命令里，也不要贴给我）
+
+Mac / Linux：export API_KEY='你的Key'
+Windows PowerShell：$env:API_KEY='你的Key'
+
+第 1 步：建三个请求文件
+
+新建三个文本文件，内容如下。务必保存为 UTF-8 编码（用 VS Code，或记事本选"另存为 UTF-8"）。PowerShell 里用 echo 重定向建文件容易变成 UTF-16，会导致请求报错。model 请换成你已开通的、文档里"模型名称"列写的名字。
+
+body_stream.json（流式）：
+
+json
+{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"你好，请用一句话介绍你自己"}],"max_tokens":50,"stream":true,"temperature":0}
+
+body_stream_usage.json（流式，并要求带 usage）：
+
+json
+{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"你好，请用一句话介绍你自己"}],"max_tokens":50,"stream":true,"stream_options":{"include_usage":true},"temperature":0}
+
+body_nonstream.json（非流式）：
+
+json
+{"model":"deepseek-v4-flash","messages":[{"role":"user","content":"你好，请用一句话介绍你自己"}],"max_tokens":50,"stream":false,"temperature":0}
+
+第 2 步：依次执行三条命令（-i 表示把响应头也一起保存，-N 表示不缓冲，-o 表示保存到文件）
+
+Mac / Linux：
+
+bash
+curl -sS -i -N "https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d @body_stream.json -o out_A_stream.txt
+
+curl -sS -i -N "https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d @body_stream_usage.json -o out_B_stream_usage.txt
+
+curl -sS -i "https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions" -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d @body_nonstream.json -o out_C_nonstream.txt
+
+Windows PowerShell：把 curl 改成 curl.exe，把 $API_KEY 改成 $env:API_KEY，-d @文件名 改成 -d "@文件名"，其余相同。
+
+第 3 步：把三个输出文件的内容发给我
+
+用 UTF-8 方式打开，否则中文可能显示乱码。
+文件很短，整份贴出来即可。贴之前扫一眼，确认没有你的 Key（用 -i 保存的是响应头，一般不含 Key）。如果响应头里有你们不方便外传的内部信息，把那部分打码并告诉我。
+
+我会从中看什么：
+
+A：流式末尾有没有 usage 数据块，有没有 data: [DONE]，响应头里有没有请求 ID，Content-Type 是不是 text/event-stream。
+B：加了 stream_options 后，usage 是出现了，还是被忽略，还是报错。
+C：非流式的完整 usage 结构，以及两份响应头有什么不同。
+
+可选的第四个测试：我之前担心你给的示例里 system 消息排在 user 之后可能不合法。可以再建一个非流式文件，把 messages 写成 [{"role":"user","content":"你好"},{"role":"system","content":""}]，打一次看上游是正常返回还是报错，一并发给我。
+
+问题 2：限流口径是什么意思
+
+先说名词： RPM 是每分钟最多多少次请求，TPM 是每分钟最多处理多少 token。文档里说 DeepSeek-V4.1-Flash 默认是 1000 万 TPM、300 RPM。
+
+为什么这对你很重要： 你的网关是"一个上游账号，服务很多客户"。如果上游限流是账号级的，那么所有客户加起来每分钟只有 300 次请求。客户一多就会互相挤占，客户会看到 429。所以要弄清楚额度是怎么算的，直接决定你的网关能卖给多少客户。
+
+下面这几个问题，需要你问移动云的客户经理或产品方：
+
+限流按什么维度计算？ 按账号、按 API Key，还是按"某用户对某个模型"。错误码文档里写的是"用户对某模型的请求频率超限"，看起来像是用户加模型维度，但我不确定，需要确认。
+同一个账号下能不能建多个 Key？ 如果额度是按 Key 算的，多建 Key 就能提高总吞吐；如果是按账号算，多建 Key 没有用。
+能不能用多个账号来分摊？ 这可能被视为规避限流，必须先问清楚是否允许，尤其是转售场景有没有渠道或代理商的专门政策。
+扩容的上限是多少？ 文档只说了 5 个工作日完成，没说最高能提到多少。另外要注意，如果扩容后实际用量没跟上，系统会把额度调回去，所以不要一次要太大。
+TPM 预留是什么、更适合转售吗？ 文档只说明了入口（控制台里订购，然后用专属模型 code 调用，地址是 moma.cmecloud.cn），没有说明价格和规则，我也不清楚。我的理解是：按量调用走共享资源池，有默认限流；预留则是买一块固定的吞吐量，更稳定，但可能按预留量收固定费用，客户少的时候成本高。这只是推测，要问清楚：怎么计费、预留的是多大、有没有最低购买量、超出预留部分怎么算。
+
+问清楚以后，我会据此把"全局上游限流和按客户公平分配"放进阶段 2 的设计。
+
+问题 3：预付和后付有什么不同
+
+先澄清一点：这里有两条资金线，不要混在一起。
+
+上游线： 你向移动云付钱。
+客户线： 客户向你付钱。
+
+预付：先付钱，后使用。
+
+流程：先充值或购买资源包，用一次扣一次，余额用完就停止服务。
+优点：没有坏账风险，计费和对账简单，欠费不可能发生。
+缺点：钱先被占用，需要持续监控余额，余额耗尽会立刻停服。
+
+后付：先使用，后结算。
+
+流程：先用，按月或按账期出账单，到期再付款，通常会有信用额度。
+优点：不占用资金，使用不会被突然打断。
+缺点：有欠费和坏账风险，需要账单、对账、催收、发票流程，还要有信用额度与风控。
+
+放到你的场景里：
+
+	上游（你向移动云）	客户（客户向你）
+预付	你先充值或买资源包，余额耗尽时所有客户同时被影响，需要余额告警	客户先充值，你按用量扣，余额不足就拦截
+后付	月底结算，你可能面临"客户欠你钱但你要先付上游"的现金流压力	客户先使用后付费，坏账风险由你承担
+
+你的目标是"充值"，所以客户线基本是预付，这也是网关阶段 4 和 5 要做的事（余额、预扣、结算）。
+
+需要你向移动云确认的是上游线：
+
+按量调用是先充值后扣费，还是按月结算？
+余额或额度耗尽时，返回什么错误？错误码文档里有 429 配额耗尽，但没有给出具体格式，403 里还提到了"免费额度已用完"和"暂未订购资源包"。
+有没有欠费提醒或透支额度？
+资源包和按量计费同时存在时，先扣哪一个？
+账单和用量能不能通过 API 导出？这会决定阶段 7 的对账怎么做。
+
+把这几个问题的答案和 curl 的输出发给我，我就能把 PRD 第 4 节改成已确认的事实，并更新阶段 1 的任务文档。
+
+已压缩对话
+out_A_stream
+out_B_stream_usage
+out_C_nonstream
+粘贴的文本
+粘贴的文本
+粘贴的文本
+粘贴的文本
+粘贴的文本
+
+1、流式响应的真实样例给你了，如附件
+2、限流是按照不同的模型的，如下
+模型API调用限额说明
+更新时间：2026/11/13 产品信息
+API调用并发限制
+API接口类型    限额    限额维度
+大模型API调用    40并发    用户id（主账号、子账号）+模型
+TPM、RPM限制
+限制模型    TPM限额    RPM限额
+GLM-5.3-Flash
+
+500万    250次
+GLM-5.3
+
+DeepSeek-V4.1-Flash
+
+DeepSeek-V4.1-Flash-1017
+
+1000万    300次
+说明
+政企客户如需提升TPM、RPM限流额度，请联系客户经理提交扩容需求，云公司收到申请后将在 5 个工作日内完成扩容。扩容完成后将持续监控客户调用量，如实际用量未提升，系统将对扩容额度进行下调。
+3、上架先按照DeepSeek
+4、给你两个价格表吧，你取有用的。
+5、统一预付费，余额不足返回
+API调用错误码
+更新时间：2026/11/12 产品信息
+错误码
+1.1 HTTP 状态码总览
+
+HTTP 状态码    错误类型    触发场景
+400    Bad Request    请求参数错误
+401    Unauthorized    API Key 为空或非法
+403    Forbidden    认证失败/无权限
+404    Not Found    模型未找到
+405    Method Not Allowed    请求方法和要求不匹配
+429    Too Many Requests    请求限流
+429    Quota Exceeded    配额耗尽
+502    Bad Gateway    网关转发错误
+503    Service Temporarily Unavailable    网关外部依赖异常
+504    Gateway Timeout    模型推理超时
+1.2 详细错误场景
+
+400 - 请求错误
+错误消息    触发条件
+save error: empty params    路由配置保存时参数为空
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "BAD_REQUEST",
+  "errorMessage": "save error: empty params"
+}
+
+401 - 未授权
+错误消息    error.type    触发条件
+api key or user id illegal    UNAUTHORIZED    API Key 为空（Header 中无 Authorization）
+响应格式：
+
+{
+  "error": {
+    "message": "api key or user id illegal",
+    "type": "invalid_authentication_error"
+  }
+}
+
+403 - 禁止访问
+错误消息    error.type    触发条件
+api key is invalid    invalid_authentication_error    API Key 不在数据库中
+Illegal ApiKey    invalid_authentication_error    用户信息未找到
+免费额度已用完，如需继续使用请前往订购，订购地址：{url}    invalid_authentication_error    签约用户免费额度耗尽
+免费额度已用完，建议开通 Coding Plan，开通地址：{url}    invalid_authentication_error    Coding Plan 用户免费额度耗尽
+暂未订购该模型或资源包，如需继续使用请前往订购，订购地址：{url}    invalid_authentication_error    未签约用户无可用资源包/模型订阅
+请签约后使用免费模型    invalid_authentication_error    未签约用户无可用资源
+响应格式：
+
+{
+  "error": {
+    "message": "具体错误消息",
+    "type": "invalid_authentication_error"
+  }
+}
+
+404 - 未找到
+错误消息    error.type    触发条件
+Model Not Found    not_found_error    输入模型不存在
+响应格式：
+
+{
+  "error": {
+    "message": "Model Not Found",
+    "type": "not_found_error" 
+  }
+}
+
+405 - 方法不被允许
+错误消息    触发条件
+请求方法不允许    请求方法和要求不匹配
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Method Not Allowed",
+  "errorMessage": "请求方法不允许"
+}
+
+429 - 请求限流
+错误消息    触发条件
+Too Many Requests in a short period, please try again later`    用户对某模型的请求频率超过限制
+响应格式（限流专用）：
+
+{
+  "timestamp": 1620000000000,
+  "status": 429,
+  "error": "Too Many Requests",
+  "message": "Too Many Requests in a short period, please try again later",
+  "path": "/v1/chat/completions"
+}
+
+502 - 网关错误
+错误消息    触发条件
+自定义消息    网关转发上游失败
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "BAD_GATEWAY",
+  "errorMessage": "具体错误消息"
+}
+
+503 - 服务暂时不可用
+错误消息    触发条件
+服务暂时不可用，请稍后重试    网关外部依赖异常
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Service Temporarily Unavailable",
+  "errorMessage": "服务暂时不可用，请稍后重试"
+}
+
+504 - 模型推理超时
+错误消息    触发条件
+服务端响应超时，请稍后重试    推理耗时超限
+响应格式（BaseResult）：
+
+{
+  "state": "Error",
+  "errorCode": "Gateway Timeout",
+  "errorMessage": "服务端响应超时，请稍后重试"
+}
+6、/v1/messages 接口文档。
+7、账单或用量的查询、导出方式
+
+给你补充这么多，是不是差不多了，是不是可以修改PRD及相关文档了，然后指示我下一步该怎么做
+
+正在做最后核对，然后把 v0.2 的四份文档发给你。
+
+差不多了，可以开始阶段 1 和阶段 2，PRD 等文档我已改到 v0.2。没解决的几项不影响开工，但要在阶段 4（扣费）和对外上线前关掉。
+
+这次发现并改进文档的几件事
+
+上游地址：按量调用用 zhenze-huhehaote.cmecloud.cn，不是 v0.1 里写的 moma.cmecloud.cn。后者是 TPM 预留专用地址。
+限流提前：DeepSeek-V4.1-Flash 是每个账号加模型 40 并发、300 RPM、1000 万 TPM。所有客户共用这个额度，所以限流和并发闸门提到阶段 2，不再放阶段 9。
+计量口径：流式响应的 usage 是累计值，计费取最后一块。思考 token 已包含在 completion_tokens 里。上游请求 ID 在响应头 x-modelverse-request-id。
+价格：价格表分白天、夜间和缓存命中三档。成本价和对客售价分开存，每次请求同时记两个金额。单位统一为微元，例如 37 个输入加 50 个输出按 2/8 元每百万 token 算是 474 微元，我已验算过。
+错误处理：上游有三种错误格式，网关统一成一种，并隐藏上游订购链接，不再原样透传。
+
+你下一步做这几件事
+
+把 PRD.md、AGENTS.md、STAGE-1-TASKS.md 放仓库根目录，UPSTREAM_NOTES.md 放 docs/，把 out_A、out_B、out_C 放 tests/fixtures/real/。
+用明细接口核对计量。在 API Explorer 查 2026-11-26 15:00–16:00（北京时间），分别按这三个请求 ID 查：f1e69faf-e4e4-45d1-b7cf-b49db2130a21、ba693f87-0e85-4e8e-a41d-21de526a2ea5、68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c。把返回的 token 数、思考 token 数和 requestId 是否对得上发给我。
+把下面的问题发给移动云客户经理：
+夜间或闲时具体是几点到几点
+余额不足时上游返回什么
+是否允许转售，子账号或多客户分摊是否允许
+缓存命中怎么计入输入 token
+其他 DeepSeek 模型的限额，以及能否扩容
+账单导出方式，用量接口的鉴权方式和延迟
+新开一个智能体会话，先让它读 AGENTS.md、PRD.md、docs/UPSTREAM_NOTES.md、STAGE-1-TASKS.md，只输出实现计划和疑问，先不写代码。你确认后再逐个任务推进。
+阶段 1 里的探测脚本（T1.6）在你本机用 PROBE_CONFIRM=1 运行，跑完把报告发给我，我再出阶段 2 的任务文档。
+
+需要你注意
+
+你说的 /v1/messages 接口文档这次没有真正附上，那份附件其实是 chat/completions 的详细说明。阶段 6 前补发即可，现在不阻塞。
+上游文档有几处和实测对不上，已逐条记在 UPSTREAM_NOTES.md 第 10 项和实验清单里。例如文档说不返回思考内容，实测返回了；明细接口的输出 token 不含思考 token，响应里的却含。以实测为准，等第 2 步核对。
+在转售授权和合规落实之前，不要开放公开注册和充值，PRD 第 5 节已写明。
+PRD
+文档
+·MD
+AGENTS
+文档
+·MD
+STAGE 1 TASKS
+文档
+·MD
+UPSTREAM NOTES
+文档
+·MD
+粘贴的文本
+粘贴的文本
+
+我之前就一版文件用claude code 跑了一遍，后来用你刚才给的最新的四个文件又跑了一遍，claude 的给我的对话见附件，我现在应该怎么办？
+1. E4 探测：还需要你用真实 Key 运行
+     UPSTREAM_API_KEY=<API_KEY> uv run python scripts/probe_upstream.py --write-notes
+  2. 真实上游联调：RUN_LIVE_TESTS=1 UPSTREAM_API_KEY=<API_KEY> uv run pytest -m live
+  3. 建议补一次抓包：用较大的 max_tokens（比如 300）跑一次流式，让回答真正进入正文，这样就能确认第 3 条。
+  4. 笔记里的 [待确认] 项，比如 A/B/C 三次请求实际用的地址和 model 名、余额不足时到底返回 403 还是 429，需要你或客户经理来确认。
+这些建议怎么操作，我需要现在做吗？
+
+现在需要做的是第 1、2、3 项，加上回复智能体的两个问题。第 4 项的 [待确认] 不用你操作，发给客户经理就行。阶段 1 的代码已经没问题，剩下的都是需要真实 Key 才能做的验证，大概 15 分钟。
+
+第 1 步：设置 Key，不要写进命令行
+把 Key 直接写在命令里会留在终端历史里。在终端里这样设置，粘贴时不会回显：
+
+bash
+source $HOME/.local/bin/env
+read -s UPSTREAM_API_KEY && export UPSTREAM_API_KEY
+
+粘贴 Key 后回车。之后的命令里直接用 $UPSTREAM_API_KEY，这个终端窗口关掉就失效。
+
+第 2 步：跑 E4 探测（对应建议 1）
+
+bash
+uv run python scripts/probe_upstream.py --write-notes
+
+它会发 12 个 max_tokens: 1 的小请求，费用可以忽略。主要是查 messages 顺序限制、各类错误的真实返回内容。
+
+跑完后看一眼 docs/UPSTREAM_NOTES.md 末尾新增的区块，确认里面没有 Key。
+把这个区块发给我。我要看的是 messages 末尾是 assistant 或 tool 时的返回，因为这决定工具调用能不能支持。
+
+第 3 步：补一次抓包（对应建议 3）
+前三份抓包都在思考阶段就达到 max_tokens，从没出现正文。这次把上限放大，才能确认正文在 delta.content、结束原因是 stop：
+
+bash
+curl -sS -i -N https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions \
+  -H "Authorization: Bearer $UPSTREAM_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"deepseek-v4.1-flash","stream":true,"stream_options":{"include_usage":true},"max_tokens":600,"messages":[{"role":"user","content":"你好，请用一句话介绍你自己"}]}' \
+  > out_D_stream_full.txt
+
+再抓一份非流式的，去掉 stream 和 stream_options 两项，输出存成 out_E_nonstream_full.txt。
+
+max_tokens 用 600，因为前面 50 个 token 都没想完。
+如果上游要求的 model 名和响应里的 model 字段不同，或者请求被拒，把报错发给我。这也是笔记里第一条 [待确认]。
+把这两份文件发给我，并让智能体把它们加进 tests/fixtures/captured/ 做回放测试。
+
+第 4 步：真实联调（对应建议 2）
+探测没问题后再跑：
+
+bash
+RUN_LIVE_TESTS=1 uv run pytest -m live
+
+它用官方 OpenAI SDK 打一遍真实上游，确认兼容。失败了把报错发给我，不要自己改代码。
+
+回复智能体的两个问题
+
+三个 out_*.txt：不要加进 .gitignore，移到 docs/captures/ 并提交。里面没有 Key，作为真实样本对以后查问题很有用。后面新抓的两份也放这里。
+403 与配额耗尽：让它加上，但要区分记录。对外仍返回 503，不暴露原因。内部日志把 403 按内容分成两类：含“免费额度已用完”“暂未订购”的记为 upstream_quota_exhausted，其他记为 upstream_account_issue。两种情况都要触发告警，原因不同，处理方式也不同。这一条需要同步改 STAGE-1 任务文档里的错误映射表，让智能体一并更新。
+
+你需要线下做的事（不用今天）
+
+E1、E2、E3 三个手动实验，按 UPSTREAM_NOTES.md 里的说明做。E1 最重要，它决定计量能否和上游对上。
+把客户经理的问题清单发出去：夜间时段、余额不足返回、转售授权、缓存口径、其他模型限额，另外加一条“账单是否能导出”。
+
+阶段 2 什么时候开始
+等第 2、3 步的结果回来。阶段 2 的限流、并发闸门和错误处理会用到探测结果，现在开工容易返工。结果发我后，我出阶段 2 的任务文档，并把它列的八个待决事项各给一个默认值，你只需要改不同意的。
+
+另外，两次运行的结果一致、业务代码没有改动，说明文档质量没问题，不需要重来。
+
+粘贴的文本
+粘贴的文本
+
+harbo@harbour-win:~/AiAgent$ uv run python scripts/probe_upstream.py --write-notes
+probing E4a valid_baseline ...
+probing E4a system_after_user ...
+probing E4a system_last ...
+probing E4a assistant_last ...
+probing E4a two_systems_first ...
+probing E4b wrong_key ...
+probing E4b missing_key ...
+probing E4b unknown_model ...
+probing E4b negative_max_tokens ...
+probing E4b empty_messages ...
+probing E4b malformed_json ...
+probing E4b wrong_method ...
+written to /home/harbo/AiAgent/docs/UPSTREAM_NOTES.md
+{"valid_baseline": 200, "system_after_user": 200, "system_last": 200, "assistant_last": 200, "two_systems_first": 200, "wrong_key": 401, "missing_key": 401, "unknown_model": 400, "negative_max_tokens": 400, "empty_messages": 400, "malformed_json": 400, "wrong_method": 404}
+
+platform linux -- Python 3.12.3, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/harbo/AiAgent
+configfile: pyproject.toml
+testpaths: tests
+plugins: anyio-4.16.0, asyncio-1.5.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=function, asyncio_default_test_loop_scope=function
+collected 120 items / 119 deselected / 1 selected
+
+tests/test_live.py .                                                                                             [100%]
+
+========================================== 1 passed, 119 deselected in 2.92s ===========================================
+harbo@harbour-win:~/AiAgent$
+
+2，3，4都出来了，请看
+说明了什么，接下来需要怎么做？
+
+这三项都跑通了，阶段 1 可以收尾。验证了三点，也暴露了一个需要你确认的新问题。
+
+验证了什么
+
+真实联调通过：官方 SDK 经网关打真实上游成功，代理核心没问题。
+messages 顺序限制实际没有生效：system 在 user 后面、system 在最后、assistant 在最后、两条 system，5 种写法上游都返回 200。文档里“最后一条必须是 user”的规则不用管，网关原样转发即可，工具调用和 assistant 预填应该也能走。不过只用 max_tokens: 1 测过，tool 角色还没测。
+错误码比文档更干净：Key 错或缺失返回 401。模型名不存在、max_tokens 为负、messages 为空、JSON 格式错误都返回 400。错误方法返回 404。
+正文流式已确认：正文在 delta.content，结束原因是 stop，最后有 [DONE]。思考内容在 reasoning_content。
+计量口径再次确认：这次 prompt 37、completion 51，其中思考 37，所以 completion_tokens 已含思考，网关不用再加。
+
+新发现：这次抓包和前三份形态不一样
+
+对比项	前三份（deepseek-v4.1-flash）	这次（响应里是 deepseek-v4.1-flash-1017）
+请求 ID 响应头	有 x-modelverse-request-id	没有，只有 x-request-id
+响应体里的 ID	等于上游请求 ID	普通的 chatcmpl-…
+usage	每一块都带累计值	只在最后一块，且这一块 choices 为空
+缓存字段	没有	多了 prompt_cache_hit_tokens 和 prompt_cache_miss_tokens
+多余字段	有 u_trace_id、sla_metrics	没有
+
+这很可能是企业版 1017，走的是另一套地址和另一种返回形态。这带来两点影响：
+
+网关要同时兼容两种形态：取最后一个带 usage 的块，不要假设每块都有。
+企业版拿不到上游请求 ID：后面对账时没法用请求 ID 一对一核对，只能按时间窗口加模型汇总，或者用响应体里的 chatcmpl ID 去试明细接口。
+
+还有两个小问题：
+
+你上传的两个附件内容完全相同，都是流式的，非流式那份没有传上来。
+文件第一行 HTTP/1.1 200 Connection established 是你本机代理产生的，存夹具时要去掉。
+
+接下来按顺序做
+
+先回复我三样东西：
+这次 curl 的完整命令，Key 用 <API_KEY> 代替，要能看出地址和 model 名。
+docs/UPSTREAM_NOTES.md 末尾新增的 E4 区块。
+非流式的抓包（把 stream 和 stream_options 两项去掉，max_tokens 用 600）。
+给智能体一个收尾任务，把下面这段发给它：
+阶段 1 收尾（T1.8），范围仅限下列事项：
+1. 把 out_D 流式抓包（去掉第一行 "HTTP/1.1 200 Connection established"）存入 tests/fixtures/captured/，加回放测试。
+   要求：只有最后一块带 usage 且 choices 为空时，日志仍取到 37/51/88；
+   响应头没有 x-modelverse-request-id 时不报错，日志里 upstream_request_id 记 null，并用响应体 id 作备用字段。
+2. 把 out_A/B/C 移到 docs/captures/ 并纳入 git。
+3. 403 也参与关键词匹配：含"免费额度已用完"或"暂未订购"记 upstream_quota_exhausted，其他记 upstream_account_issue；
+   对外仍统一返回 503，不暴露原因。同步更新 STAGE-1-TASKS.md 的错误映射表和 DECISIONS。
+4. 在 DECISIONS 新增：messages 顺序限制实测不生效，网关不校验、不改写。
+5. 跑 ruff 和 pytest，汇报改动。完成后提交一次 git，提交信息写"stage 1 complete"。
+你自己做 E1，这是接下来最重要的验证：
+在 API Explorer 用明细接口，按 f1e69faf-e4e4-45d1-b7cf-b49db2130a21 等三个请求 ID 查。
+核对返回的输入、输出、思考 token 是否和响应里的一致，特别是明细接口的输出是否不含思考。
+这决定对账口径，结果请发我。
+E2 缓存实验可以稍后做：用同一段约 2000 字的长文本连续发两次，看第二次的 cached_tokens 或 prompt_cache_hit_tokens 有没有变化。企业版和普通版建议各做一次。
+客户经理的问题清单今天就发出去，其中新增一条：DeepSeek-V4.1-Flash 和 -1017 企业版的地址、返回形态、限流为什么不同，我们上架该选哪个。
+
+阶段 2 什么时候开始
+第 1 步的三样东西回来后，我就写阶段 2 的任务文档，包括虚拟 Key、限流、并发闸门，同时给上次那八个待决事项各配一个默认值。E1、E2 和客户经理的答复不挡阶段 2 开工，它们主要影响阶段 3 的计量。
+
+粘贴的文本
+
+按顺序给你第一项
+
+curl -sS -i -N https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions   -H "Authorization: Bearer $UPSTREAM_API_KEY"   -H "Content-Type: application/json"   -d '{"model":"deepseek-v4.1-flash","max_tokens":600,"messages":[{"role":"user","content":"你好，请用一句话介绍你自己"}]}'   > out_E_nonStream_full.txt
+
+HTTP/1.1 200 Connection established
+
+HTTP/2 200 
+server: nginx
+date: Fri, 27 Nov 2026 01:59:40 GMT
+content-type: application/json
+vary: Accept-Encoding
+vary: Accept-Encoding
+x-envoy-upstream-service-time: 587
+x-request-id: 2f961390-e059-9d91-bb83-e0a1ea36d14c
+x-cors-version: 1.0.0
+req-cost-time: 587
+req-arrive-time: 1795744780402
+resp-start-time: 1795744780989
+
+{"id":"chatcmpl-15556d46-cb59-4a21-b1c6-035d2f4000c8","choices":[{"index":0,"message":{"content":"我是DeepSeek，由深度求索公司创造的AI助手，很高兴为你服务。","role":"assistant","reasoning_content":"我们需要回答中文一句话介绍自己。需要遵守。可用“我是DeepSeek，由深度求索公司创造的AI助手，乐于为你解答问题。” 一句话。简洁。"},"finish_reason":"stop","logprobs":null}],"created":1795744780,"model":"deepseek-v4.1-flash-1017","object":"chat.completion","usage":{"prompt_tokens":37,"completion_tokens":56,"total_tokens":93,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":41},"prompt_cache_hit_tokens":0,"prompt_cache_miss_tokens":37}}
+
+这批结果里有一个新发现：用同一个地址、同一个 model 名，上游实际会走两种不同的后端。阶段 2 的任务文档我已写好，在 STAGE-2-TASKS.md。
+
+一、新发现：同一个入口背后有两种后端
+
+你发的请求都是 zhenze-huhehaote 加 model: deepseek-v4.1-flash，但返回分成两类：
+
+	旧形态（如 system_after_user 那次）	新形态（其余 4 次探测，加上抓包 D、E）
+响应里的 model	deepseek-v4.1-flash	deepseek-v4.1-flash-1017
+请求 ID 响应头	有 x-modelverse-request-id	只有 x-request-id
+响应体 id	十六进制串	chatcmpl-…
+多余字段	有 u_trace_id、sla_metrics	没有
+Content-Type	带 charset=utf-8	不带
+
+昨天的三份抓包全是旧形态，今天大部分是新形态，所以我推断上游在灰度切换或按负载分流，这一点要问客户经理确认。对网关有三点影响：
+
+请求 ID 不能只认一个头。 账本里的上游请求 ID 按 x-modelverse-request-id、再 x-request-id 的顺序取，两个都存。新形态的 x-request-id 和错误信息里的 request_id 格式一致，很可能就是上游能查到的 ID，要靠 E1 验证。
+响应形态不能写死。 这次新形态的流式 usage 只在最后一块，且那块 choices 为空，所以网关要取“最后一个带 usage 的块”。
+价格和计量口径要问清楚。 普通版写“夜间价”，企业版写“闲时价”，两者价格相同，但时段可能不同。我建议对外先不区分日夜价，对客户统一一个价（PRD 默认也是这样）。
+
+二、其他结论
+
+缓存口径有了线索：prompt_cache_hit_tokens 加 prompt_cache_miss_tokens 等于 prompt_tokens，说明 prompt_tokens 已经包含缓存命中的部分。但目前命中数都是 0，还要靠 E2 做出命中后才能确认。
+错误格式实际有四种，不是三种：
+第四种是平铺的 {"message","type","code":400}（messages 为空时返回），网关解析成了 unparsed，要补上。
+400 的错误文字里会带 (request_id: …)，对外前要用正则去掉，否则会泄露上游 ID。
+模型不存在时返回的 400 写着“not available on this endpoint”，说明上游入口和模型是绑定的。这对我们是配置错误，不是客户的错，应该记日志并对外返回 503。
+max_tokens 有效范围是 [1, 393216]。
+messages 顺序规则确认不生效，网关不校验也不改写。
+阶段 1 的网关代码基本不用动，改的是解析和日志。
+
+三、现在做什么
+
+把下面这段发给智能体（T1.8，包含上次那段的全部内容，用它替换上次那段）：
+阶段 1 收尾（T1.8）。只做下列事项：
+1. 存入抓包夹具并加回放测试（去掉首行 "HTTP/1.1 200 Connection established"）：
+   out_D 流式（新形态：usage 只在最后一块且 choices 为空）、out_E 非流式（新形态）。
+   要求：两种形态下日志都取到正确的最后一个 usage（D: 37/51/88，E: 37/56/93），
+   并且缓存字段读取顺序为 prompt_cache_hit_tokens，其次 prompt_tokens_details.cached_tokens，否则 0。
+2. 上游请求 ID：按 x-modelverse-request-id，其次 x-request-id 的顺序取，写入日志字段 upstream_request_id；
+   同时单独记录 raw x-request-id 与响应体 id，字段名 upstream_header_request_id、upstream_body_id。
+   两个头都没有时不报错，记 null。另外日志增加 upstream_model_reported（响应里的 model 字段）。
+3. 错误解析器新增第四种格式：顶层 {"message","type","code":<数字>}，不再判为 unparsed。
+   所有对外的错误消息中，用正则去除形如 "(request_id: …)" 的片段。
+4. 上游 400 且 code 为 model_not_found：这是我方配置问题，对外返回 503，日志标记 upstream_config_error 并告警。
+5. 403 参与关键词匹配：含"免费额度已用完"或"暂未订购"记 upstream_quota_exhausted，其他记 upstream_account_issue；
+   对外仍统一 503，不暴露原因。同步更新 STAGE-1-TASKS.md 的错误映射表。
+6. 把 out_A/B/C 移到 docs/captures/ 并纳入 git，out_D/E 也放这里。
+7. DECISIONS 新增：messages 顺序限制实测不生效，网关不校验不改写；
+   同一入口与 model 名实测存在两种响应形态（见 UPSTREAM_NOTES），网关不得假设单一形态。
+8. 更新 UPSTREAM_NOTES：补充"两种形态对比表"，把第 11 节 E4 区块保留不动。
+9. 跑 ruff 和 pytest，汇报改动。通过后提交一次 git，信息写 "stage 1 complete"。
+跑一次 E1，用明细接口查这几个请求 ID。窗口选 2026-11-27 09:55–10:05（北京时间）。
+新形态的 x-request-id：2f961390-e059-9d91-bb83-e0a1ea36d14c，响应体 id 是 chatcmpl-15556d46-cb59-4a21-b1c6-035d2f4000c8。
+旧形态的三个 ID 还是昨天那三个，窗口是 2026-11-26 15:00–16:00。
+看哪种 ID 能查到，token 数是否对得上（尤其是输出 token 含不含思考），结果发我。
+T1.8 通过后，把 STAGE-2-TASKS.md 放进仓库根目录，让智能体开始阶段 2。 做法和阶段 1 一样：先让它读文档、只输出计划和疑问，你确认后再写代码。阶段 2 里我已经给上次那八个待决事项都定了默认值，在文档的“已决定的事项”表里。不同意哪项，改文档里那一行再给智能体。
+客户经理的问题清单今天发出去，新增这一条：同一个地址、同一个 model 名，为什么会返回 deepseek-v4.1-flash 和 deepseek-v4.1-flash-1017 两种后端？计费、限流、日夜时段分别以哪个为准？
+E2 缓存实验可以放到阶段 3 开工前再做，不挡阶段 2。
+STAGE 2 TASKS
+文档
+·MD
+
+我觉得可以再验证一遍这个问题
+客户经理的问题清单今天发出去，新增这一条：同一个地址、同一个 model 名，为什么会返回 deepseek-v4.1-flash 和 deepseek-v4.1-flash-1017 两种后端？计费、限流、日夜时段分别以哪个为准？
+
+然后再给T1.8给智能体，我该怎么验证？
+
+建议先验证，大约 5 分钟，费用可忽略（每个请求 max_tokens: 1）。
+
+怎么验证：同一个请求连发多次，统计响应里的 model 分布
+
+先把 Key 设进当前终端（这个终端如果还没关，可以跳过）：
+
+bash
+read -s UPSTREAM_API_KEY && export UPSTREAM_API_KEY
+
+再把下面整段粘进终端运行：
+
+bash
+URL=https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions
+OUT=backend_check_$(date +%H%M%S).tsv
+run() {  # $1=请求的model  $2=stream(true/false)
+  tmp=$(mktemp)
+  curl -sS -i --max-time 60 "$URL" \
+    -H "Authorization: Bearer $UPSTREAM_API_KEY" -H "Content-Type: application/json" \
+    -d "{\"model\":\"$1\",\"max_tokens\":1,\"stream\":$2,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" > "$tmp"
+  st=$(grep -a '^HTTP/' "$tmp" | tail -1 | awk '{print $2}')
+  rm=$(grep -a -o '"model":"[^"]*"' "$tmp" | head -1 | cut -d'"' -f4)
+  mv=$(grep -ai -c '^x-modelverse-request-id' "$tmp")
+  ct=$(grep -ai '^content-type' "$tmp" | tr -d '\r' | cut -d' ' -f2-)
+  printf '%s\t%s\t%s\t%s\tmodelverse_hdr=%s\t%s\n' "$(date +%T)" "$1/stream=$2" "$st" "${rm:-none}" "$mv" "$ct" >> "$OUT"
+  rm -f "$tmp"
+}
+# A 组：非流式，连续 20 次
+for i in $(seq 20); do run deepseek-v4.1-flash false; done
+# B 组：流式，连续 10 次
+for i in $(seq 10); do run deepseek-v4.1-flash true; done
+# C 组：非流式，10 个并发
+for i in $(seq 10); do run deepseek-v4.1-flash false & done; wait
+# D 组：换写法，各 3 次
+for i in 1 2 3; do run DeepSeek-V4.1-Flash false; run deepseek-v4.1-flash-1017 false; done
+echo "---- 统计 ----"
+cut -f2,4,5 "$OUT" | sort | uniq -c
+
+怎么看结果
+
+A、B、C 组里同时出现两种 model（有的是 deepseek-v4.1-flash，有的是 -1017）：说明上游在同一时刻按比例分流，或在灰度，和请求本身无关。这是最需要问客户经理的情况。
+每组内部一致，但不同组不一样：说明和流式、并发之类的调用方式有关，把差异发我。
+全部都是 -1017：说明刚才那次旧形态可能是切换瞬间的残留。过一小时再跑一次，看是否又变回来。
+D 组：
+如果 deepseek-v4.1-flash-1017 这个名字在该地址上被接受，说明两个名字都能用。
+如果返回 400 model_not_found，说明这个地址只认普通版名字。
+大小写写法不同的结果也能看出别名规则。
+每行最后一列是 modelverse_hdr=1 还是 0，用来确认哪种后端带哪个请求 ID 头，和前面发现的规律对不对。
+
+跑完后
+
+把统计输出（最后那几行）和 .tsv 文件的内容发给我。文件里没有 Key，只有时间、模型名、状态码。
+间隔 1 小时左右再跑一次 A 组，对比分布有没有变化。
+这份 .tsv 也一起发给客户经理，比口头描述更有说服力，问题就是我上次那条。
+T1.8 不需要等验证结果。 它的改动对两种形态都适用，验证结果只会影响 UPSTREAM_NOTES 里那一小段说明。所以你可以现在就把 T1.8 发给智能体，同时做验证。如果你想严格按“先验证再发”的顺序也行，我拿到结果后会把 T1.8 第 7、8 条里的描述改成实测结论。
+
+# A 组：非流式，连续 20 次
+for i in $(seq 20); do run deepseek-v4.1-flash false; done
+# B 组：流式，连续 10 次
+for i in $(seq 10); do run deepseek-v4.1-flash true; done
+# C 组：非流式，10 个并发
+for i in $(seq 10); do run deepseek-v4.1-flash false & done; wait
+# D 组：换写法，各 3 次
+for i in 1 2 3; do run DeepSeek-V4.1-Flash false; run deepseek-v4.1-flash-1017 false; done
+echo "---- 统计 ----"
+cut -f2,4,5 "$OUT" | sort | uniq -c
+[1] 13620
+[2] 13621
+[3] 13623
+[4] 13625
+[5] 13626
+[6] 13629
+[7] 13630
+[8] 13633
+[9] 13636
+[10] 13638
+[1]   Done                    run deepseek-v4.1-flash false
+[2]   Done                    run deepseek-v4.1-flash false
+[3]   Done                    run deepseek-v4.1-flash false
+[4]   Done                    run deepseek-v4.1-flash false
+[6]   Done                    run deepseek-v4.1-flash false
+[8]   Done                    run deepseek-v4.1-flash false
+[9]-  Done                    run deepseek-v4.1-flash false
+[10]+  Done                    run deepseek-v4.1-flash false
+[5]-  Done                    run deepseek-v4.1-flash false
+[7]+  Done                    run deepseek-v4.1-flash false
+---- 统计 ----
+      3 DeepSeek-V4.1-Flash/stream=false        deepseek-v4.1-flash-1017        modelverse_hdr=0
+      3 deepseek-v4.1-flash-1017/stream=false   deepseek-v4.1-flash-1017        modelverse_hdr=0
+      4 deepseek-v4.1-flash/stream=false        deepseek-v4.1-flash     modelverse_hdr=1
+     26 deepseek-v4.1-flash/stream=false        deepseek-v4.1-flash-1017        modelverse_hdr=0
+      1 deepseek-v4.1-flash/stream=true deepseek-v4.1-flash     modelverse_hdr=1
+      9 deepseek-v4.1-flash/stream=true deepseek-v4.1-flash-1017        modelverse_hdr=0
+harbo@harbour-win:~/AiAgent$
+
+以上是测试结果
+
+结果说明：同一个地址和 model 名下，上游存在两种后端，而且你按名字指定其中一种时，它能稳定命中。
+
+数据
+
+50 个请求里：
+
+你请求的 model	实际返回	次数
+deepseek-v4.1-flash（普通写法）	deepseek-v4.1-flash，带 x-modelverse-request-id	5 次（4 次非流式，1 次流式）
+deepseek-v4.1-flash（普通写法）	deepseek-v4.1-flash-1017，没有该头	35 次（26 次非流式，9 次流式）
+DeepSeek-V4.1-Flash（大小写不同）	-1017	3 次
+deepseek-v4.1-flash-1017（显式指定）	-1017	3 次
+
+说明了什么
+
+分流跟调用方式无关：流式、非流式、并发、串行里都同时出现两种后端，所以不是调用方式决定的。普通写法大约 9 成走 -1017，约 1 成走旧后端。更像是权重分流或灰度，旧后端占比可能逐步变小，直到消失。
+显式写 -1017 在这个地址上可用，且稳定命中（3 次都是）。样本小，但说明有办法拿到确定的后端。
+模型名不区分大小写。
+请求 ID 的问题变大了：约 9 成请求没有 x-modelverse-request-id。依赖这个头做逐条对账，大部分请求用不了，E1 里 x-request-id 能否在明细接口查到，现在是关键验证。
+价格表里 -1017 是企业版，价格和普通版相同，但写的是“闲时价”而不是“夜间价”，时段、限流池、计费口径可能不同。现在上游已经把大部分普通写法的请求实际交给 -1017 处理，这件事客户经理必须说清楚。
+
+我的建议
+
+先不要改默认配置：对外模型 id 仍用 deepseek-v4.1-flash，上游模型名保持普通写法。但让智能体把“对外模型 id”和“上游模型名”拆成两个配置项，将来要固定到 -1017 只改配置，不改代码。
+账本里每个请求都记录上游实际后端：就是响应里的 model 字段，字段名 upstream_model_reported。这样任何时候都能按后端拆分用量和成本，对账时也能解释差异。
+响应体里的 model 字段对外要改写成我们自己的模型 id，否则客户会看到时而 -1017 时而不带。这一项放到阶段 3，和剔除 u_trace_id 一起做。
+
+现在做什么
+
+把 backend_check_*.tsv 文件内容发我，里面有时间和顺序。我想看旧后端的请求是集中在某个时间段，还是均匀散布，这决定它更像灰度还是权重分流。
+T1.8 现在就可以发给智能体，只改第 7、8 条，换成下面两条，并新增一条第 10：
+7. DECISIONS 新增：messages 顺序限制实测不生效，网关不校验不改写。
+   另记录：2026-11-27 对同一地址（zhenze-huhehaote）与 model=deepseek-v4.1-flash 的 50 次请求中，
+   约 9 成响应的 model 为 deepseek-v4.1-flash-1017（无 x-modelverse-request-id，id 为 chatcmpl-…），约 1 成为 deepseek-v4.1-flash；
+   显式请求 deepseek-v4.1-flash-1017 与大小写不同的写法均被接受并返回 -1017。网关不得假设单一响应形态。
+8. 更新 UPSTREAM_NOTES：补充"两种形态对比表"和上述统计，E4 区块保留不动。
+10. 配置里把"对外模型 id"和"上游模型名"拆成两项（config/models.yaml 的 id 与 upstream_model），默认两者相同；
+    日志字段 upstream_model_reported 记录响应里实际的 model。
+E1 现在最优先：用明细接口分别查新形态的 x-request-id（2f961390-e059-9d91-bb83-e0a1ea36d14c）和响应体 id（chatcmpl-15556d46-cb59-4a21-b1c6-035d2f4000c8），时间窗口 2026-11-27 09:55–10:05。结果决定逐条对账能不能做。
+发给客户经理的话可以直接用：
+
+我们在 zhenze-huhehaote 地址上用 model=deepseek-v4.1-flash 连续调用 50 次，约 90% 的响应里 model 为 deepseek-v4.1-flash-1017，约 10% 为 deepseek-v4.1-flash，两种返回的响应头和字段形态不同（见附件）。请问：① 这是灰度切换还是按比例分流，旧后端是否会下线；② 两种情况下计费、限流额度、夜间/闲时时段分别以哪个为准；③ 我们是否应该固定使用 -1017，固定后需要订购企业版吗；④ 两种后端的请求 ID 分别能否在用量明细接口查到，用哪个字段。
+
+backend_check_*.tsv 文件在哪
+
+文件在你运行那段命令时所在的目录里，也就是终端提示符里的 ~/AiAgent，文件名是 backend_check_ 加运行时的时分秒，例如 backend_check_102034.tsv。
+
+在终端里这样找到并查看：
+
+bash
+cd ~/AiAgent
+ls -l backend_check_*.tsv
+cat backend_check_*.tsv
+
+如果你之后又换过目录或开过新终端，找不到的话用这条：
+
+bash
+find ~ -name 'backend_check_*.tsv' 2>/dev/null
+
+cat 的输出直接复制粘贴发我就行，约 50 行，里面只有时间、模型名、状态码、请求头标记，没有 Key。
+
+这个文件现在在项目目录里，注意不要让智能体把它提交进 git，它只是一次性的检查记录。要发给客户经理的话，把它当附件发过去即可。
+
+我现在已经吧最新的1.8给到智能体了，
+你说的这个
+E1 现在最优先：用明细接口分别查新形态的 x-request-id（2f961390-e059-9d91-bb83-e0a1ea36d14c）和响应体 id（chatcmpl-15556d46-cb59-4a21-b1c6-035d2f4000c8），时间窗口 2026-11-27 09:55–10:05。结果决定逐条对账能不能做。
+是什么意思，我该怎么做？
+
+E1 是在核对我们对账的“钥匙”到底对不对。
+
+为什么要做
+
+阶段 7 要把我们账本里的每一笔调用，和移动云自己记的用量逐条对上，才能发现漏记、多记。逐条对上的前提是：拿我们账本里存的一个 ID，去移动云的“用量明细查询”接口，能查到同一笔调用，并且 token 数一致。
+
+问题是现在我们不知道哪个 ID 能用：
+
+旧形态的请求有 x-modelverse-request-id，昨天的三个 ID 理论上可查，但还没有核对过。
+新形态（现在约占 9 成）没有这个头，只有 x-request-id 和响应体里的 chatcmpl-… 这个 id。这两个哪个能查到，还不知道。
+
+如果新形态两个 ID 都查不到，大部分调用就没法逐条对账，只能退回“按时间段加模型汇总对账”，网关设计也要相应调整。所以这件事要尽早做，不影响阶段 2 开工。
+
+怎么做（用 API Explorer，不用写代码）
+
+打开移动云的“模型用量明细查询”接口页面，点“调试”进入 API Explorer，登录同一个主账号。
+请求体填下面这些，requestId 先填第一个：
+json
+{
+  "beginTime": "2026-11-27 09:55:00",
+  "endTime": "2026-11-27 10:05:00",
+  "requestId": "2f961390-e059-9d91-bb83-e0a1ea36d14c"
+}
+点发送，看返回的 body.data 里有没有一条记录。
+换成响应体的 id 再查一次，即 "requestId": "chatcmpl-15556d46-cb59-4a21-b1c6-035d2f4000c8"，其他不变。
+再查旧形态的三个 ID，时间窗口改成 2026-11-26 15:00:00 到 16:00:00：
+f1e69faf-e4e4-45d1-b7cf-b49db2130a21
+ba693f87-0e85-4e8e-a41d-21de526a2ea5
+68c38e8d-dc7a-45ae-a6ab-2033d04a9b8c
+如果以上都查不到，去掉 requestId，只保留时间窗口（可缩小到 09:59–10:00），看看能不能列出那次调用，再看记录里的 requestId 长什么样。
+
+每次查询要记录三样东西
+
+有没有查到记录（有 / 没有）。
+记录里的 promptTokens、completionTokens、thinkTokens、totalTokens。
+记录里的 requestId 和 inferenceName 是什么值。
+
+对照参考值（来自响应里的 usage）
+
+请求	输入	输出（含思考）	其中思考	总计
+新形态非流式（E）	37	56	41	93
+新形态流式（D）	37	51	37	88
+旧形态 C	37	50	50	87
+
+我最想弄清的是明细接口的 completionTokens 是 56 还是 15（即 56 减去思考的 41）。文档说它“不含思考”，而响应里的 completion_tokens 是包含思考的。这个差异决定对账时怎么换算。
+
+结果怎么发我
+
+不用截图，直接把几行文字发来就行，例如：“x-request-id 查不到；body id 查到了，prompt 37 / completion 15 / think 41 / total 93，inferenceName 是 …”。
+
+如果界面里找不到“调试”入口，或者需要特别的权限提示，把你看到的页面文字发我，我再告诉你下一步。这个验证要等你能打开 API Explorer 才能做，其余事情不受影响。
+
+粘贴的文本
+
+做了t1.8,智能体给我的是这样，下一步我该跟他说什么
+
+T1.8 做得不错，可以收尾，进入阶段 2。
+
+先更正一个数字：我之前说“50 个请求”是我算错了。你的统计里普通写法是 40 次，加上另外两种写法各 3 次，共 46 次，智能体数得对。普通写法里 35 次（87.5%）是 -1017，5 次（12.5%）是原名。我前面说的“约 9 成对约 1 成”应以这个为准，结论不变。
+
+你现在做两件事
+
+在智能体的提示符里运行下面两条，替换成你自己的信息，用来配置 git：
+! git config user.name "你的名字"
+! git config user.email "你的邮箱"
+把 STAGE-2-TASKS.md（上一轮发给你的那份）放进仓库根目录，然后给智能体发下面这段：
+git 已配置，请用 "stage 1 complete" 提交。
+
+回答你的三个问题：
+1. backend_check_101453.tsv 放进 docs/captures/ 并一起提交。
+2. 告警通道先不定，阶段 2 保持"ERROR 日志 + 可选 Webhook 接口"，见 STAGE-2-TASKS.md。
+3. 统计数字以 tsv 为准：共 46 行，其中请求 deepseek-v4.1-flash 的 40 次里，35 次（87.5%）返回 -1017，5 次（12.5%）返回原名。
+   请把 DECISIONS 和 UPSTREAM_NOTES 里写的"50 次""约 9 成/1 成"之类的说法统一改成这组数字，不要留两套。
+
+提交后进入阶段 2。先不要写代码：
+- 阅读 STAGE-2-TASKS.md、PRD.md、AGENTS.md、docs/UPSTREAM_NOTES.md、docs/DECISIONS.md。
+- 输出实现计划（模块划分、数据表、闸门释放的设计、测试策略）和你的疑问。
+- 如果发现 STAGE-2-TASKS.md 与已有代码或 DECISIONS 有冲突，列出来。
+等我确认后再开始。
+
+还有两件事在你这边
+
+E1：用明细接口查那几个请求 ID，这是你手上最重要的未完成项，它决定阶段 7 的对账怎么做。阶段 2 不依赖它，但别拖太久。
+客户经理的问题清单：如果还没发，可以发了，附上 backend_check_101453.tsv。
+
+智能体提到的 GET 返回 404、401 带 x-api-key 头、代理环境变量处理，都不影响网关，不用管。Content-Type 改成原样回传这一处是对的，不用担心。
+
+等它的阶段 2 计划出来后，可以发给我看一眼再让它动手，我主要核对并发闸门的释放逻辑，那是这个阶段最容易出错的地方。
+
+粘贴的文本
+
+Claude code 做完task2了，给了我英文的说明，你用中文给我说一遍吧，然后说我下一步该做什么
+
+阶段 2 做完了，质量不错：真实 PostgreSQL 上 200 个测试通过，连跑三次，SQLite 兜底也通过，端到端试过“发 Key、调用、吊销、再调用返回 401”。
+
+一、它做了什么
+
+数据表：customers 和 api_keys，带迁移脚本，在 PostgreSQL 上验证了升级和降级都能往返。
+Key 管理命令 gwctl：可以创建、停用、启用客户，签发、列出、修改、吊销 Key。明文只在签发时显示一次，数据库、日志、响应里都查不到明文。
+鉴权：每次请求按哈希查库，不缓存。缺失、无效、已吊销的 Key，以及被停用客户的 Key，返回的 401 一字节不差，外人分不出原因。
+白名单：不在白名单里的模型返回 403，/v1/models 只列该 Key 可用的。* 代表全部，空列表代表一个都不能用。
+RPM 限速：按 Key 滑动窗口，超限返回 429 并带 Retry-After。
+并发闸门：每个“上游账号加模型”一道闸，默认 32。满了就排队，客户之间轮流，同一客户内先进先出。排队超时返回 429 server_busy，客户中途断开就让出位置，排队期间 Key 被吊销会返回 401 且不再转发。
+日志：新增客户、Key、排队时长、闸门结果几个字段。
+告警：写 ERROR 日志，设置了 ALERT_WEBHOOK_URL 才会推送去重后的企业微信消息。
+关键测试：
+50 个并发流式、闸门设为 4，上游从没见到超过 4 个同时在途。
+客户断开、上游中断、上游超时各 100 次，闸门槽位没有泄漏。
+客户 A 积压很多时，客户 B 仍能在下一个空位被服务。
+
+二、和文档不一致的几处
+
+流式中途出错：改为补一条错误事件再发 [DONE]，这是网关唯一会自己加数据的地方，是我们定的方案，没问题。
+闸门默认值 AGENTS.md 写 40、阶段 2 文档写 32，它用了 32，没有冲突，建议把 AGENTS.md 里的 40 改成“上游上限 40，闸门默认 32”。
+错误消息仍是英文，和阶段 1 一致，不影响。
+httpx 连接池默认 100，后续多个模型的闸门加起来超过 100 时要调大，它已记在 D-013。
+
+三、没完成的事
+
+真实上游联调需要你的 Key：RUN_LIVE_TESTS=1 uv run pytest -m live。
+没有提交 git，要你来说。
+docker 组权限没生效，重新登录一次，或者临时用 sg docker -c "docker compose up -d"。
+它的冒烟测试在开发库里留了一个测试客户和一个已吊销的 Key，无害。
+
+四、你现在做这几件事
+
+让智能体提交：
+阶段 2 的改动请用 "stage 2 complete" 提交。另外把 AGENTS.md 里闸门默认值改为"上游上限 40，闸门默认 32"。
+跑真实联调（先设好 Key）：
+bash
+read -s UPSTREAM_API_KEY && export UPSTREAM_API_KEY
+RUN_LIVE_TESTS=1 uv run pytest -m live
+亲手试一遍整条路径：
+用 gwctl 签发一个 Key，并按提示把网关指向真实上游。
+用官方 OpenAI SDK 或 curl，用这个 Key 调一次流式和非流式。
+吊销这个 Key，再调一次，应该返回 401。
+做 E2 缓存实验，现在就能做，因为阶段 3 要用：
+bash
+URL=https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions
+python3 - <<'PY'
+import json
+long = "请记住以下背景资料。" + "中国移动河北公司政企客户部系统集成中心负责数字化与智能体开发。" * 150
+json.dump({"model":"deepseek-v4.1-flash","max_tokens":5,
+           "messages":[{"role":"user","content":long+"\n请回复一个字：好"}]},
+          open("e2_body.json","w"), ensure_ascii=False)
+PY
+for i in 1 2 3; do
+  curl -sS "$URL" -H "Authorization: Bearer $UPSTREAM_API_KEY" -H "Content-Type: application/json" \
+    --data-binary @e2_body.json | grep -o '"usage":{.*}'
+  sleep 3
+done
+
+把三次输出发我，我看 prompt_cache_hit_tokens 有没有从 0 变成大于 0，以及命中数加未命中数是否等于 prompt_tokens。
+5. 再做一个小实验 E3b，这个对计量很关键：流式请求不带 stream_options，看最后有没有 usage。
+
+bash
+curl -sS -N "$URL" -H "Authorization: Bearer $UPSTREAM_API_KEY" -H "Content-Type: application/json" \
+  -d '{"model":"deepseek-v4.1-flash","stream":true,"max_tokens":30,"messages":[{"role":"user","content":"你好"}]}' | tail -5
+
+把输出发我。如果没有 usage，网关在阶段 3 就要自动给流式请求补上 include_usage。
+6. E1 和客户经理的问题还是未完成，继续催。
+
+五、阶段 3 前的六个待决事项，我的建议
+
+事项	建议
+1 对外售价、日夜价	你定价。表结构分“成本价表”和“售价表”，对外先不分日夜。售价不低于成本，我可以给你一个占位的加价比例，你再改
+2 响应体改写	改。剔除 u_trace_id、sla_metrics；id 换成网关自己的 ID；model 一律改写成客户请求的对外模型名，客户永远看不到 -1017。这些在阶段 3 解析 usage 时一起做，对外上线前必须完成
+3 usage 缺失	阶段 3 先不做估算：记 usage_missing 标记，收费记 0，并告警。等看到实际出现频率再决定估算方案，不引入分词库
+4 按哪个模型名计价	按对外模型名的售价表收费，对客户只有一个价；响应里的实际后端名只记在账本里，用于成本和对账
+5 缓存	先不依赖。缓存命中 token 只记录；售价上缓存价先设成和输入价一样；成本侧用缓存价计算。E2 结果出来后再调整
+6 闸门维度	让 deepseek-v4.1-flash 和 -1017 共用一个 gate_group，默认 32，因为上游很可能把两者的 40 并发合并计算
+
+六、你的下一步
+
+把 E2、E3b 的结果和你对第 1 项的回答（想按成本加价多少，或者直接给出售价）发我，我写 STAGE-3-TASKS.md（计量与计价）。其余几项你没意见，就按我的建议定，我写进文档。

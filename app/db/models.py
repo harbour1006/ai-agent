@@ -127,3 +127,79 @@ class UsageRecord(Base):
     cost_output: Mapped[Decimal] = mapped_column(Price)
     cost_amount: Mapped[Decimal] = mapped_column(Amount)
     needs_reconcile: Mapped[bool] = mapped_column(Boolean)
+
+
+# --- Balances and ledger (stage 4). Money in integer micro-yuan (1 yuan = 1,000,000). -----------
+
+LEDGER_CHARGE = "charge"  # settlement of one request (amount <= 0)
+LEDGER_CREDIT = "credit"  # manual top-up (amount > 0)
+LEDGER_DEBIT = "debit"  # manual deduction (amount < 0)
+LEDGER_REVERSAL = "reversal"  # cancels one earlier entry (opposite amount)
+
+HOLD_HELD = "held"
+HOLD_SETTLED = "settled"
+HOLD_RELEASED = "released"
+
+
+class CustomerBalance(Base):
+    """balance_micro is the sum of the customer's ledger entries, updated in the same
+    transaction as each entry; reserved_micro is the sum of the customer's holds still held."""
+
+    __tablename__ = "customer_balances"
+    __table_args__ = (
+        CheckConstraint("reserved_micro >= 0", name="ck_customer_balances_reserved_nonneg"),
+    )
+
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), primary_key=True)
+    balance_micro: Mapped[int] = mapped_column(BigInteger)
+    reserved_micro: Mapped[int] = mapped_column(BigInteger)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LedgerEntry(Base):
+    """Append-only (a PostgreSQL trigger rejects UPDATE and DELETE)."""
+
+    __tablename__ = "ledger_entries"
+    __table_args__ = (
+        CheckConstraint(
+            f"entry_type IN ('{LEDGER_CHARGE}', '{LEDGER_CREDIT}', '{LEDGER_DEBIT}', "
+            f"'{LEDGER_REVERSAL}')",
+            name="ck_ledger_entries_entry_type",
+        ),
+        Index("ix_ledger_entries_customer_created", "customer_id", "created_at"),
+        # One charge per request (idempotent settlement); one reversal per entry.
+        Index("ux_ledger_entries_request_id", "request_id", unique=True),
+        Index("ux_ledger_entries_reverses_entry_id", "reverses_entry_id", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"))
+    entry_type: Mapped[str] = mapped_column(String(16))
+    amount_micro: Mapped[int] = mapped_column(BigInteger)  # signed: credit > 0, charge < 0
+    balance_after_micro: Mapped[int] = mapped_column(BigInteger)
+    request_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    reverses_entry_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("ledger_entries.id"), nullable=True
+    )
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    operator: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class BalanceHold(Base):
+    __tablename__ = "balance_holds"
+    __table_args__ = (
+        CheckConstraint(
+            f"status IN ('{HOLD_HELD}', '{HOLD_SETTLED}', '{HOLD_RELEASED}')",
+            name="ck_balance_holds_status",
+        ),
+        CheckConstraint("amount_micro >= 0", name="ck_balance_holds_amount_nonneg"),
+        Index("ix_balance_holds_status_created", "status", "created_at"),
+    )
+
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"))
+    amount_micro: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(String(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

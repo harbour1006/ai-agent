@@ -13,7 +13,17 @@ Reads DATABASE_URL from the environment / .env. Examples:
     uv run python scripts/gwctl.py usage summary --customer <customer_id> \
         --from 2026-12-01 --to 2026-12-31
 
-Dates for "usage summary" are calendar days in Beijing time (Asia/Shanghai), both inclusive.
+    uv run python scripts/gwctl.py balance show --customer <customer_id>
+    uv run python scripts/gwctl.py balance credit --customer <customer_id> --amount 100 \
+        --reason "offline transfer #123" --operator alice
+    uv run python scripts/gwctl.py balance debit --customer <customer_id> --amount 0.5 \
+        --reason "..." --operator alice
+    uv run python scripts/gwctl.py balance verify
+    uv run python scripts/gwctl.py ledger list --customer <customer_id> [--from D --to D]
+    uv run python scripts/gwctl.py ledger reverse <entry_id> --reason "..." --operator alice
+
+Dates are calendar days in Beijing time (Asia/Shanghai), both inclusive. Amounts are yuan with
+at most 6 decimals (whole micro-yuan); internally everything is integer micro-yuan.
 
 The plaintext key is printed exactly once, by "key issue", and is never stored.
 """
@@ -23,6 +33,7 @@ import asyncio
 import sys
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -35,7 +46,7 @@ from app.config import (  # noqa: E402
     DatabaseSettings,
     load_models,
 )
-from app.db.repo import NotFoundError, Repository  # noqa: E402
+from app.db.repo import BalanceRepository, NotFoundError, Repository  # noqa: E402
 from app.db.session import create_engine, create_session_factory  # noqa: E402
 
 
@@ -83,7 +94,51 @@ def build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--customer", type=uuid.UUID, required=True)
     summary.add_argument("--from", dest="date_from", type=date.fromisoformat, required=True)
     summary.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
+
+    balance = groups.add_parser("balance").add_subparsers(dest="action", required=True)
+    balance.add_parser("show").add_argument("--customer", type=uuid.UUID, required=True)
+    for action in ("credit", "debit"):
+        adjust = balance.add_parser(action)
+        adjust.add_argument("--customer", type=uuid.UUID, required=True)
+        adjust.add_argument("--amount", type=yuan_to_micro, required=True, help="yuan, > 0")
+        adjust.add_argument("--reason", type=_text, required=True)
+        adjust.add_argument("--operator", type=_text, required=True)
+    balance.add_parser("verify")
+
+    ledger = groups.add_parser("ledger").add_subparsers(dest="action", required=True)
+    listing = ledger.add_parser("list")
+    listing.add_argument("--customer", type=uuid.UUID, required=True)
+    listing.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    listing.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    reverse = ledger.add_parser("reverse")
+    reverse.add_argument("entry_id", type=uuid.UUID)
+    reverse.add_argument("--reason", type=_text, required=True)
+    reverse.add_argument("--operator", type=_text, required=True)
     return parser
+
+
+def yuan_to_micro(value: str) -> int:
+    """'12.5' -> 12500000. Positive, at most 6 decimals, parsed as Decimal (never float)."""
+    try:
+        amount = Decimal(value.strip())
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from None
+    if not amount.is_finite() or amount <= 0:
+        raise argparse.ArgumentTypeError("amount must be a positive number of yuan")
+    micro = amount * 1_000_000
+    if micro != micro.to_integral_value():
+        raise argparse.ArgumentTypeError("amount may have at most 6 decimal places")
+    return int(micro)
+
+
+def micro_to_yuan(micro: int) -> str:
+    return f"{Decimal(micro) / 1_000_000:.6f}"
+
+
+def _text(value: str) -> str:
+    if not value.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return value.strip()
 
 
 BEIJING = ZoneInfo("Asia/Shanghai")
@@ -114,6 +169,54 @@ def _key_line(key) -> str:  # noqa: ANN001
         f"  name={key.name}  models={models}  rpm={key.rpm_limit}"
         f"  concurrency={key.concurrency_limit}  last_used={key.last_used_at or '-'}"
     )
+
+
+def _entry_line(entry) -> str:  # noqa: ANN001
+    extra = entry.request_id or (
+        f"reverses={entry.reverses_entry_id}" if entry.reverses_entry_id else ""
+    )
+    who = f"  operator={entry.operator}  reason={entry.reason}" if entry.operator else ""
+    return (
+        f"{entry.id}  {entry.created_at.astimezone(BEIJING):%Y-%m-%d %H:%M:%S}  "
+        f"{entry.entry_type:<8} {micro_to_yuan(entry.amount_micro):>14}  "
+        f"balance={micro_to_yuan(entry.balance_after_micro)}  {extra}{who}"
+    )
+
+
+async def run_balance(args: argparse.Namespace, balances: BalanceRepository) -> int:
+    match (args.group, args.action):
+        case ("balance", "show"):
+            view = await balances.balance(args.customer)
+            print(f"customer={args.customer}")
+            print(f"balance    {micro_to_yuan(view.balance_micro)} yuan")
+            print(f"reserved   {micro_to_yuan(view.reserved_micro)} yuan")
+            print(f"available  {micro_to_yuan(view.available_micro)} yuan")
+        case ("balance", "credit" | "debit"):
+            amount = args.amount if args.action == "credit" else -args.amount
+            entry = await balances.adjust(args.customer, amount, args.reason, args.operator)
+            print(_entry_line(entry))
+        case ("balance", "verify"):
+            mismatches = await balances.verify()
+            for m in mismatches:
+                print(
+                    f"MISMATCH customer={m.customer_id}  balance={m.balance_micro} "
+                    f"ledger_sum={m.ledger_sum_micro}  reserved={m.reserved_micro} "
+                    f"held_sum={m.held_sum_micro}  (micro-yuan)"
+                )
+            print("balances consistent" if not mismatches else f"{len(mismatches)} mismatches")
+            return 1 if mismatches else 0
+        case ("ledger", "list"):
+            start = end = None
+            if args.date_from or args.date_to:
+                if not (args.date_from and args.date_to):
+                    raise ValueError("--from and --to go together")
+                start, end = beijing_day_range(args.date_from, args.date_to)
+            for entry in await balances.ledger(args.customer, start, end):
+                print(_entry_line(entry))
+        case ("ledger", "reverse"):
+            entry = await balances.reverse(args.entry_id, args.reason, args.operator)
+            print(_entry_line(entry))
+    return 0
 
 
 async def run(args: argparse.Namespace, repo: Repository) -> int:
@@ -170,8 +273,11 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     args = build_parser().parse_args(argv)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
     engine = create_engine(url)
+    sessions = create_session_factory(engine)
     try:
-        return await run(args, Repository(create_session_factory(engine)))
+        if args.group in ("balance", "ledger"):
+            return await run_balance(args, BalanceRepository(sessions))
+        return await run(args, Repository(sessions))
     except (NotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

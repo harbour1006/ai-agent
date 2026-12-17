@@ -286,3 +286,14 @@ def server_busy(retry_after: int) -> GatewayError:
         "server_busy",
         {"Retry-After": str(retry_after)},
     )
+
+
+def insufficient_quota() -> GatewayError:
+    """The customer's own balance cannot cover the request (PRD §8: 402)."""
+    return GatewayError(
+        402,
+        "Insufficient balance: your account balance cannot cover this request "
+        "(including its max_tokens). Please top up and retry.",
+        "insufficient_quota",
+        "insufficient_quota",
+    )

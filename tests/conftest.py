@@ -15,13 +15,13 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config as AlembicConfig
-from sqlalchemy import delete, make_url, text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.config import ModelConfig, Settings
 from app.core.logging import JsonFormatter
-from app.db.models import ApiKey, Customer, UsageRecord
-from app.db.repo import Repository
+from app.db.models import Base, LedgerEntry, UsageRecord
+from app.db.repo import BalanceRepository, BalanceView, Repository
 from app.db.session import create_engine, create_session_factory
 from app.main import create_app
 from tests.fake_upstream.app import SCENARIOS, FakeUpstreamState, create_fake_upstream
@@ -79,6 +79,18 @@ def _reset_fake_upstream(fake_upstream: FakeUpstream) -> None:
 # the URL is dropped and recreated. Without it, a temporary SQLite file is used (see DECISIONS).
 
 ROOT = Path(__file__).resolve().parents[1]
+
+# Children first, so DELETE works on SQLite without cascades.
+ALL_TABLES = (
+    "balance_holds",
+    "ledger_entries",
+    "customer_balances",
+    "usage_records",
+    "api_keys",
+    "customers",
+)
+# 1,000 yuan: enough that holds never refuse ordinary test requests.
+DEFAULT_TEST_BALANCE_MICRO = 1_000 * 1_000_000
 
 
 def _migrate(url: str) -> None:
@@ -139,8 +151,29 @@ class Db:
     def run[T](self, fn: Callable[[Repository], Awaitable[T]]) -> T:
         return run_db(self.url, fn)
 
-    def create_customer(self, name: str = "test-customer") -> uuid.UUID:
-        return self.run(lambda repo: repo.create_customer(name)).id
+    def create_customer(
+        self, name: str = "test-customer", balance_micro: int = DEFAULT_TEST_BALANCE_MICRO
+    ) -> uuid.UUID:
+        """A customer with ``balance_micro`` credited (so ordinary tests are never refused)."""
+        customer_id = self.run(lambda repo: repo.create_customer(name)).id
+        if balance_micro:
+            self.credit(customer_id, balance_micro)
+        return customer_id
+
+    def credit(self, customer_id: uuid.UUID, micro: int, reason: str = "test credit") -> None:
+        self.balances(lambda b: b.adjust(customer_id, micro, reason, "pytest"))
+
+    def balances[T](self, fn: Callable[[BalanceRepository], Awaitable[T]]) -> T:
+        return self.run(lambda repo: fn(BalanceRepository(repo._sessions)))
+
+    def balance(self, customer_id: uuid.UUID) -> BalanceView:
+        return self.balances(lambda b: b.balance(customer_id))
+
+    def ledger(self, customer_id: uuid.UUID) -> list[LedgerEntry]:
+        return list(self.balances(lambda b: b.ledger(customer_id)))
+
+    def verify(self) -> list:
+        return self.balances(lambda b: b.verify())
 
     def issue_key(
         self,
@@ -178,7 +211,7 @@ class Db:
         async def dump(repo: Repository) -> str:
             async with repo._sessions() as session:
                 rows = []
-                for table in (Customer.__table__, ApiKey.__table__, UsageRecord.__table__):
+                for table in Base.metadata.sorted_tables:
                     result = await session.execute(table.select())
                     rows += [repr(tuple(r)) for r in result]
             return "\n".join(rows)
@@ -187,15 +220,22 @@ class Db:
 
 
 @pytest.fixture
-def db(database_url: str) -> Db:
+def db(database_url: str) -> Iterator[Db]:
     async def clean(repo: Repository) -> None:
         async with repo._sessions.begin() as session:
-            await session.execute(delete(UsageRecord))
-            await session.execute(delete(ApiKey))
-            await session.execute(delete(Customer))
+            if session.bind.dialect.name == "postgresql":
+                # The append-only trigger rejects DELETE on ledger_entries (by design).
+                await session.execute(text(f"TRUNCATE {', '.join(ALL_TABLES)}"))
+                return
+            for table in ALL_TABLES:
+                await session.execute(text(f"DELETE FROM {table}"))
 
     run_db(database_url, clean)
-    return Db(database_url)
+    database = Db(database_url)
+    yield database
+    # Every test (gateways are already stopped): the books must balance, i.e. balance == sum of
+    # the ledger and reserved == sum of the holds still held (STAGE-4 "balance verify").
+    assert database.verify() == []
 
 
 # --- Gateway ----------------------------------------------------------------------------------

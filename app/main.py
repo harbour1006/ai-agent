@@ -16,12 +16,13 @@ from app.api import chat, health, models
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
 from app.core.auth import Authenticator
+from app.core.billing import Settler
 from app.core.errors import GatewayError, error_response
 from app.core.gate import ConcurrencyGate, InMemoryConcurrencyGate, KeyConcurrencyLimiter
 from app.core.logging import configure_logging
 from app.core.proxy import ProxyContext
 from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
-from app.db.repo import Repository
+from app.db.repo import BalanceRepository, Repository
 from app.db.session import create_engine, create_session_factory
 from app.upstream.base import ModelRouter
 
@@ -65,9 +66,14 @@ def create_app(
         resolved = settings or get_settings()
         configure_logging()
         engine = create_engine(resolved.database_url.get_secret_value())
-        repo = Repository(create_session_factory(engine))
+        sessions = create_session_factory(engine)
+        repo = Repository(sessions)
         async with httpx.AsyncClient() as client:
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
+            settler = Settler(BalanceRepository(sessions), alerter, resolved)
+            # Single instance: no request of ours is in flight yet, so every held hold is stale.
+            await settler.sweep(older_than_seconds=0)
+            settler.start_sweeper()
             app.state.proxy = ProxyContext(
                 settings=resolved,
                 client=client,
@@ -78,10 +84,12 @@ def create_app(
                 gate=gate or InMemoryConcurrencyGate(),
                 key_limiter=KeyConcurrencyLimiter(),
                 alerter=alerter,
+                settler=settler,
             )
             try:
                 yield
             finally:
+                await settler.aclose()
                 await alerter.aclose()
                 await engine.dispose()
 

@@ -47,6 +47,9 @@ class ModelConfig(BaseModel):
     # Settings.gate_default_concurrency.
     gate_group: str = ""
     max_concurrency: int | None = Field(default=None, ge=1)
+    # Injected as max_tokens when the client sends none, and used for the balance hold
+    # (STAGE-4-TASKS.md decision 3). 2048 is the upstream's documented default (UPSTREAM_NOTES §7).
+    default_max_tokens: int = Field(default=2048, ge=1)
 
     @field_validator(
         "price_input",
@@ -61,6 +64,17 @@ class ModelConfig(BaseModel):
     def _decimal_from_text(cls, value: object) -> object:
         # YAML numbers arrive as float; go through str so 0.04 stays exactly 0.04.
         return str(value) if isinstance(value, float) else value
+
+    @field_validator(
+        "price_input", "price_cached", "price_output", "cost_input", "cost_cached", "cost_output"
+    )
+    @classmethod
+    def _at_most_two_decimals(cls, value: Decimal) -> Decimal:
+        # With at most 2 decimals (yuan per million tokens) every amount is exact at 8 decimals,
+        # so the only rounding is the one to micro-yuan at settlement (docs/DECISIONS.md D-038).
+        if value.normalize().as_tuple().exponent < -2:  # type: ignore[operator]
+            raise ValueError("prices may have at most 2 decimal places")
+        return value
 
     @property
     def gate_key(self) -> str:
@@ -136,6 +150,15 @@ class Settings(DatabaseSettings):
     # rounded down. Deliberately low: better to under-charge than over-charge.
     estimate_cjk_tokens_per_char: Decimal = Decimal("0.5")
     estimate_other_tokens_per_char: Decimal = Decimal("0.25")
+
+    # Balance holds and settlement (STAGE-4-TASKS.md).
+    # A failed settlement is retried for this long (exponential backoff from the initial delay).
+    settlement_retry_window_seconds: float = 600.0
+    settlement_retry_initial_delay_seconds: float = 0.5
+    # Holds still "held" that belong to no request in flight are released after this age;
+    # the sweep runs every hold_sweep_interval_seconds (and once, for all holds, at startup).
+    hold_stale_seconds: float = 60.0
+    hold_sweep_interval_seconds: float = 60.0
 
     # Optional alert webhook (WeCom robot format). The URL embeds a token: secret.
     alert_webhook_url: SecretStr | None = None

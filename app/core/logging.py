@@ -79,6 +79,12 @@ class AccessLog:
     ttfb_ms: int | None = None
     queue_wait_ms: int | None = None
     gate_outcome: str | None = None  # "passed" | "queued" | "timeout"; None if never reached
+    # Stage 4 (micro-yuan): amount held before forwarding, amount charged at settlement, the
+    # balance after settlement, and the available balance when a request is refused with 402.
+    hold_micro: int | None = None
+    charged_micro: int | None = None
+    balance_after_micro: int | None = None
+    available_micro: int | None = None
     finish_reason: str | None = None
     usage: dict[str, int | None] | None = None
     # "completed" | "client_disconnected" | "upstream_stream_error" | "upstream_idle_timeout"
@@ -91,7 +97,25 @@ class AccessLog:
     # Redacted upstream error body. The only place upstream error text may appear.
     upstream_error_body: str | None = None
 
+    def __post_init__(self) -> None:
+        self._deferred = False
+        self._pending: tuple[int, bool] | None = None
+
+    def defer(self) -> None:
+        """Hold back emit() until flush(): the line is written after settlement, so it can
+        carry the charged amount and the balance."""
+        self._deferred = True
+
     def emit(self, level: int = logging.INFO, exc_info: bool = False) -> None:
+        if self._deferred:
+            self._pending = (level, exc_info)
+            return
         access_logger.log(
             level, "chat_completion", exc_info=exc_info, extra={"fields": asdict(self)}
         )
+
+    def flush(self) -> None:
+        self._deferred = False
+        pending, self._pending = self._pending, None
+        if pending is not None:
+            self.emit(*pending)

@@ -98,6 +98,13 @@ def test_gwctl_lifecycle(
     assert f"{plaintext[:8]}…{plaintext[-4:]}" in listing and "rpm=7" in listing
 
     with gateway.client(plaintext) as client:
+        # A new customer starts at 0: refused until credited (stage 4).
+        assert client.post("/v1/chat/completions", json=chat_body()).status_code == 402
+        code, out = _gwctl(
+            capsys, db, "balance", "credit", "--customer", customer_id, "--amount", "10",
+            "--reason", "test top-up", "--operator", "pytest",
+        )  # fmt: skip
+        assert code == 0 and "credit" in out and "balance=10.000000" in out
         assert client.post("/v1/chat/completions", json=chat_body()).status_code == 200
         assert (
             client.post("/v1/chat/completions", json=chat_body(model="fake-ok")).status_code == 403

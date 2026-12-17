@@ -7,17 +7,28 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import case, func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.keys import generate_key
 from app.db.models import (
     CUSTOMER_ACTIVE,
     CUSTOMER_DISABLED,
+    HOLD_HELD,
+    HOLD_RELEASED,
+    HOLD_SETTLED,
     KEY_ACTIVE,
     KEY_REVOKED,
+    LEDGER_CHARGE,
+    LEDGER_CREDIT,
+    LEDGER_DEBIT,
+    LEDGER_REVERSAL,
     USAGE_ESTIMATED,
     ApiKey,
+    BalanceHold,
     Customer,
+    CustomerBalance,
+    LedgerEntry,
     UsageRecord,
     utcnow,
 )
@@ -41,6 +52,43 @@ class Principal:
 
 class NotFoundError(LookupError):
     pass
+
+
+class LedgerError(ValueError):
+    """A ledger operation that is not allowed (e.g. reversing an entry twice)."""
+
+
+@dataclass(frozen=True)
+class HoldResult:
+    ok: bool
+    available_micro: int  # balance - reserved before the hold (for logs and 402)
+
+
+@dataclass(frozen=True)
+class SettleResult:
+    charged_micro: int
+    balance_after_micro: int | None  # None when the balance did not change
+    already_settled: bool = False
+
+
+@dataclass(frozen=True)
+class BalanceView:
+    customer_id: uuid.UUID
+    balance_micro: int
+    reserved_micro: int
+
+    @property
+    def available_micro(self) -> int:
+        return self.balance_micro - self.reserved_micro
+
+
+@dataclass(frozen=True)
+class BalanceMismatch:
+    customer_id: uuid.UUID
+    balance_micro: int
+    ledger_sum_micro: int
+    reserved_micro: int
+    held_sum_micro: int
 
 
 @dataclass(frozen=True)
@@ -108,8 +156,15 @@ class Repository:
 
     async def create_customer(self, name: str) -> Customer:
         async with self._sessions.begin() as session:
-            customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=utcnow())
+            now = utcnow()
+            customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=now)
             session.add(customer)
+            await session.flush()
+            session.add(
+                CustomerBalance(
+                    customer_id=customer.id, balance_micro=0, reserved_micro=0, updated_at=now
+                )
+            )
         return customer
 
     async def list_customers(self) -> Sequence[Customer]:
@@ -242,6 +297,244 @@ class Repository:
             estimated=int(row[7]),
             needs_reconcile=int(row[8]),
         )
+
+
+# --- balances and ledger (stage 4) ------------------------------------------------------------
+
+
+async def _change_balance(
+    session: AsyncSession, customer_id: uuid.UUID, delta_micro: int, reserved_delta: int = 0
+) -> int:
+    """Atomically add to balance (and reserved); returns the new balance."""
+    result = await session.execute(
+        update(CustomerBalance)
+        .where(CustomerBalance.customer_id == customer_id)
+        .values(
+            balance_micro=CustomerBalance.balance_micro + delta_micro,
+            reserved_micro=CustomerBalance.reserved_micro + reserved_delta,
+            updated_at=utcnow(),
+        )
+        .returning(CustomerBalance.balance_micro)
+    )
+    balance = result.scalar_one_or_none()
+    if balance is None:
+        raise NotFoundError(f"no balance account for customer {customer_id}")
+    return balance
+
+
+class BalanceRepository:
+    """Money operations. Every balance change and its ledger entry share one transaction."""
+
+    def __init__(self, sessions: async_sessionmaker) -> None:
+        self._sessions = sessions
+
+    async def hold(self, request_id: str, customer_id: uuid.UUID, amount_micro: int) -> HoldResult:
+        """Reserve ``amount_micro`` if the available balance covers it (one atomic UPDATE)."""
+        async with self._sessions.begin() as session:
+            result = await session.execute(
+                update(CustomerBalance)
+                .where(
+                    CustomerBalance.customer_id == customer_id,
+                    CustomerBalance.balance_micro - CustomerBalance.reserved_micro >= amount_micro,
+                )
+                .values(
+                    reserved_micro=CustomerBalance.reserved_micro + amount_micro,
+                    updated_at=utcnow(),
+                )
+                .returning(CustomerBalance.balance_micro, CustomerBalance.reserved_micro)
+            )
+            row = result.one_or_none()
+            if row is None:
+                current = await session.get(CustomerBalance, customer_id)
+                available = (
+                    0 if current is None else (current.balance_micro - current.reserved_micro)
+                )
+                return HoldResult(False, available)
+            session.add(
+                BalanceHold(
+                    request_id=request_id,
+                    customer_id=customer_id,
+                    amount_micro=amount_micro,
+                    status=HOLD_HELD,
+                    created_at=utcnow(),
+                )
+            )
+            return HoldResult(True, row.balance_micro - row.reserved_micro + amount_micro)
+
+    async def settle(
+        self, request_id: str, customer_id: uuid.UUID, charge_micro: int, usage_values: dict
+    ) -> SettleResult:
+        """One transaction: usage record, charge entry (if > 0), balance, hold. Idempotent."""
+        if charge_micro < 0:
+            raise ValueError("charge must not be negative")
+        try:
+            async with self._sessions.begin() as session:
+                now = utcnow()
+                closed = await session.execute(
+                    update(BalanceHold)
+                    .where(BalanceHold.request_id == request_id, BalanceHold.status == HOLD_HELD)
+                    .values(status=HOLD_SETTLED, closed_at=now)
+                    .returning(BalanceHold.amount_micro)
+                )
+                released = closed.scalar_one_or_none() or 0  # 0 if the sweeper released it
+                balance_after = None
+                if charge_micro or released:
+                    balance_after = await _change_balance(
+                        session, customer_id, -charge_micro, -released
+                    )
+                if charge_micro:
+                    session.add(
+                        LedgerEntry(
+                            customer_id=customer_id,
+                            entry_type=LEDGER_CHARGE,
+                            amount_micro=-charge_micro,
+                            balance_after_micro=balance_after,
+                            request_id=request_id,
+                            created_at=now,
+                        )
+                    )
+                session.add(UsageRecord(**usage_values))
+        except IntegrityError:
+            # A previous attempt may have committed (e.g. the connection dropped after COMMIT).
+            if await self._usage_record_exists(request_id):
+                return SettleResult(0, None, already_settled=True)
+            raise
+        return SettleResult(charge_micro, balance_after)
+
+    async def _usage_record_exists(self, request_id: str) -> bool:
+        async with self._sessions() as session:
+            stmt = select(UsageRecord.id).where(UsageRecord.request_id == request_id)
+            return (await session.execute(stmt)).first() is not None
+
+    async def release_hold(self, request_id: str) -> int:
+        """Release a hold still held (no charge). Returns the released amount (0 if none)."""
+        async with self._sessions.begin() as session:
+            result = await session.execute(
+                update(BalanceHold)
+                .where(BalanceHold.request_id == request_id, BalanceHold.status == HOLD_HELD)
+                .values(status=HOLD_RELEASED, closed_at=utcnow())
+                .returning(BalanceHold.customer_id, BalanceHold.amount_micro)
+            )
+            row = result.one_or_none()
+            if row is None:
+                return 0
+            await _change_balance(session, row.customer_id, 0, -row.amount_micro)
+            return row.amount_micro
+
+    async def held_holds(self, created_before: datetime | None = None) -> Sequence[BalanceHold]:
+        stmt = select(BalanceHold).where(BalanceHold.status == HOLD_HELD)
+        if created_before is not None:
+            stmt = stmt.where(BalanceHold.created_at < created_before)
+        async with self._sessions() as session:
+            return (await session.execute(stmt.order_by(BalanceHold.created_at))).scalars().all()
+
+    async def adjust(
+        self,
+        customer_id: uuid.UUID,
+        amount_micro: int,
+        reason: str,
+        operator: str,
+    ) -> LedgerEntry:
+        """Manual credit (amount > 0) or debit (amount < 0). Debits may make the balance
+        negative (an operator decision)."""
+        if amount_micro == 0:
+            raise LedgerError("amount must not be zero")
+        entry_type = LEDGER_CREDIT if amount_micro > 0 else LEDGER_DEBIT
+        async with self._sessions.begin() as session:
+            balance_after = await _change_balance(session, customer_id, amount_micro)
+            entry = LedgerEntry(
+                customer_id=customer_id,
+                entry_type=entry_type,
+                amount_micro=amount_micro,
+                balance_after_micro=balance_after,
+                reason=reason,
+                operator=operator,
+                created_at=utcnow(),
+            )
+            session.add(entry)
+        return entry
+
+    async def reverse(self, entry_id: uuid.UUID, reason: str, operator: str) -> LedgerEntry:
+        """Cancel an entry with an opposite one. Each entry can be reversed once; reversals
+        themselves cannot be reversed."""
+        try:
+            async with self._sessions.begin() as session:
+                original = await session.get(LedgerEntry, entry_id)
+                if original is None:
+                    raise NotFoundError(f"ledger entry {entry_id} not found")
+                if original.entry_type == LEDGER_REVERSAL:
+                    raise LedgerError("a reversal cannot be reversed")
+                balance_after = await _change_balance(
+                    session, original.customer_id, -original.amount_micro
+                )
+                entry = LedgerEntry(
+                    customer_id=original.customer_id,
+                    entry_type=LEDGER_REVERSAL,
+                    amount_micro=-original.amount_micro,
+                    balance_after_micro=balance_after,
+                    reverses_entry_id=original.id,
+                    reason=reason,
+                    operator=operator,
+                    created_at=utcnow(),
+                )
+                session.add(entry)
+        except IntegrityError as exc:
+            raise LedgerError(f"ledger entry {entry_id} has already been reversed") from exc
+        return entry
+
+    async def balance(self, customer_id: uuid.UUID) -> BalanceView:
+        async with self._sessions() as session:
+            row = await session.get(CustomerBalance, customer_id)
+        if row is None:
+            raise NotFoundError(f"no balance account for customer {customer_id}")
+        return BalanceView(customer_id, row.balance_micro, row.reserved_micro)
+
+    async def ledger(
+        self,
+        customer_id: uuid.UUID,
+        start: datetime | None = None,
+        end: datetime | None = None,
+    ) -> Sequence[LedgerEntry]:
+        stmt = select(LedgerEntry).where(LedgerEntry.customer_id == customer_id)
+        if start is not None:
+            stmt = stmt.where(LedgerEntry.created_at >= start)
+        if end is not None:
+            stmt = stmt.where(LedgerEntry.created_at < end)
+        async with self._sessions() as session:
+            stmt = stmt.order_by(LedgerEntry.created_at, LedgerEntry.balance_after_micro)
+            return (await session.execute(stmt)).scalars().all()
+
+    async def verify(self) -> list[BalanceMismatch]:
+        """balance == sum(ledger) and reserved == sum(held holds), for every customer."""
+        ledger_sum = (
+            select(LedgerEntry.customer_id, func.sum(LedgerEntry.amount_micro).label("total"))
+            .group_by(LedgerEntry.customer_id)
+            .subquery()
+        )
+        held_sum = (
+            select(BalanceHold.customer_id, func.sum(BalanceHold.amount_micro).label("total"))
+            .where(BalanceHold.status == HOLD_HELD)
+            .group_by(BalanceHold.customer_id)
+            .subquery()
+        )
+        stmt = (
+            select(
+                CustomerBalance.customer_id,
+                CustomerBalance.balance_micro,
+                func.coalesce(ledger_sum.c.total, 0),
+                CustomerBalance.reserved_micro,
+                func.coalesce(held_sum.c.total, 0),
+            )
+            .outerjoin(ledger_sum, ledger_sum.c.customer_id == CustomerBalance.customer_id)
+            .outerjoin(held_sum, held_sum.c.customer_id == CustomerBalance.customer_id)
+        )
+        async with self._sessions() as session:
+            rows = (await session.execute(stmt)).all()
+        return [
+            BalanceMismatch(row[0], row[1], int(row[2]), row[3], int(row[4]))
+            for row in rows
+            if row[1] != int(row[2]) or row[3] != int(row[4])
+        ]
 
 
 def _decimal(value: object) -> Decimal:

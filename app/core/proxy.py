@@ -1,8 +1,9 @@
 """Relay of POST /v1/chat/completions to the upstream (STAGE-1 T1.3, STAGE-2, STAGE-3).
 
 Admission, in order: API key -> model route -> key whitelist -> key RPM -> key concurrency ->
-upstream concurrency gate (fair queue). Whatever is acquired is released on every path, and
-every request that reached the gate leaves exactly one usage record (app/core/metering.py).
+balance hold (402) -> upstream concurrency gate (fair queue). Whatever is acquired is released
+on every path, and every request that got a hold leaves exactly one usage record and is settled
+against its hold (app/core/metering.py, app/core/billing.py).
 
 - The request body is forwarded byte-for-byte; it is parsed only to read ``model`` and ``stream``.
 - Successful responses are rewritten (app/core/rewrite.py: gateway id, requested model, upstream
@@ -27,11 +28,13 @@ from app.config import ModelConfig, Settings
 from app.core import metering
 from app.core.alerts import ALERT_TAGS, Alerter
 from app.core.auth import Authenticator, invalid_api_key
+from app.core.billing import Settler, hold_amount_micro, prepare_request
 from app.core.errors import (
     GatewayError,
     concurrency_limit_exceeded,
     error_body,
     error_response,
+    insufficient_quota,
     map_upstream_error,
     model_not_allowed,
     parse_upstream_error,
@@ -72,6 +75,7 @@ class ProxyContext:
     gate: ConcurrencyGate
     key_limiter: KeyConcurrencyLimiter
     alerter: Alerter
+    settler: Settler
 
 
 def _ms_since(start: float) -> int:
@@ -192,12 +196,26 @@ async def _handle(
     if not ctx.key_limiter.try_acquire(principal.key_id, principal.concurrency_limit):
         return _reject(log, start, concurrency_limit_exceeded())
 
-    log.upstream_model = model
-    if route.upstream_model.lower() != model.lower():
-        # Public id differs from the upstream name: the only case where the body is rewritten.
-        payload["model"] = route.upstream_model
-        body = json.dumps(payload, ensure_ascii=False).encode()
-        log.upstream_model = route.upstream_model
+    # The body is changed only for a public id that differs from the upstream name, and to add
+    # max_tokens when the client sent none (STAGE-4 decision 3).
+    model_rewrite = route.upstream_model if route.upstream_model.lower() != model.lower() else None
+    log.upstream_model = model_rewrite or model
+    input_chars = count_request_chars(payload)
+    prepared = prepare_request(body, payload, route, model_rewrite)
+    body = prepared.body
+    hold_micro = hold_amount_micro(body, prepared.hold_tokens_out, route)
+    log.hold_micro = hold_micro
+    try:
+        held = await ctx.settler.hold(log.request_id, principal.customer_id, hold_micro)
+    except BaseException:
+        ctx.key_limiter.release(principal.key_id)
+        raise
+    if not held.ok:
+        ctx.key_limiter.release(principal.key_id)
+        log.available_micro = held.available_micro
+        return _reject(log, start, insufficient_quota())
+    # From here the access log line is written after settlement (it carries the charge).
+    log.defer()
 
     admission = Admission(ctx.key_limiter, principal.key_id)
     meter = Meter(
@@ -207,7 +225,7 @@ async def _handle(
         model=model,
         stream=stream,
         route=route,
-        input_chars=count_request_chars(payload),
+        input_chars=input_chars,
     )
     handed_off = False
     try:
@@ -221,9 +239,10 @@ async def _handle(
     finally:
         if not handed_off:
             admission.release()
-            # Shielded: a cancelled request (client gone) must still leave its record.
+            # Shielded: a cancelled request (client gone) must still be recorded and settled.
             with anyio.CancelScope(shield=True):
-                await meter.record(ctx.settings, ctx.repo, ctx.alerter, log)
+                await meter.record(ctx.settings, ctx.settler, ctx.alerter, log)
+            log.flush()
 
 
 async def _admit_and_forward(
@@ -494,7 +513,8 @@ class _StreamRelay:
                 log.emit(logging.WARNING)
             self.meter.outcome = log.outcome
             ctx = self.ctx
-            await self.meter.record(ctx.settings, ctx.repo, ctx.alerter, log)
+            await self.meter.record(ctx.settings, ctx.settler, ctx.alerter, log)
+            log.flush()
 
 
 class _RelayResponse(StreamingResponse):

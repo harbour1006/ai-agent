@@ -31,6 +31,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from app.config import ModelConfig, Settings
+from app.core.billing import to_micro
 from app.core.estimate import CharCounts
 from app.core.pricing import Prices, compute_amount
 from app.core.usage import CompletionInfo
@@ -38,8 +39,8 @@ from app.db.models import USAGE_ESTIMATED, USAGE_NONE, USAGE_UPSTREAM
 
 if TYPE_CHECKING:
     from app.core.alerts import Alerter
+    from app.core.billing import Settler
     from app.core.logging import AccessLog
-    from app.db.repo import Repository
 
 logger = logging.getLogger("gateway.metering")
 
@@ -185,17 +186,20 @@ class Meter:
         }
 
     async def record(
-        self, settings: Settings, repo: "Repository", alerter: "Alerter", log: "AccessLog"
+        self, settings: Settings, settler: "Settler", alerter: "Alerter", log: "AccessLog"
     ) -> None:
-        """Write the record once. Never raises: a failure is logged in full and alerted."""
+        """Write the record and settle the hold, once (STAGE-4: one transaction).
+
+        Never raises: a failure is logged in full, alerted and retried by the settler.
+        """
         if self._recorded:
             return
         self._recorded = True
         values: dict = {"request_id": self.request_id}
         try:
             values = self.values(settings, log)
-            await repo.insert_usage_record(values)
-        except Exception as exc:
+            charge = to_micro(values["amount"])
+        except Exception as exc:  # a bug: nothing to settle with, the hold goes to the sweeper
             fields = {k: _loggable(v) for k, v in values.items()}
             logger.error(
                 TAG_USAGE_RECORD_WRITE_FAILED,
@@ -205,6 +209,12 @@ class Meter:
                 TAG_USAGE_RECORD_WRITE_FAILED,
                 {"request_id": self.request_id, "exc_type": type(exc).__name__},
             )
+            settler.forget(self.request_id)
+            return
+        log.charged_micro = charge
+        result = await settler.settle(self.request_id, self.customer_id, charge, values)
+        if result is not None:
+            log.balance_after_micro = result.balance_after_micro
 
 
 def _loggable(value: object) -> object:

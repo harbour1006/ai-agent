@@ -9,8 +9,16 @@ import httpx
 import pytest
 
 from app.core import proxy
-from app.db.repo import Repository
-from tests.conftest import PROMPT_TEXT, AccessLogs, Db, FakeUpstream, Gateway, chat_body
+from app.db.repo import BalanceRepository
+from tests.conftest import (
+    DEFAULT_TEST_BALANCE_MICRO,
+    PROMPT_TEXT,
+    AccessLogs,
+    Db,
+    FakeUpstream,
+    Gateway,
+    chat_body,
+)
 from tests.fixtures import upstream as fx
 from tests.test_admission import _read_stream, await_until, wait_until
 from tests.test_proxy import assert_openai_error
@@ -354,10 +362,11 @@ def test_write_failure_keeps_response_and_logs_everything(
     access_logs: AccessLogs,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def fail(self: Repository, values: dict) -> None:
+    async def fail(self: BalanceRepository, *args: object) -> None:
         raise ConnectionError("database down")
 
-    monkeypatch.setattr(Repository, "insert_usage_record", fail)
+    # Stage 4: record + charge are written by one settlement transaction.
+    monkeypatch.setattr(BalanceRepository, "settle", fail)
     with gateway.client() as client:
         response = client.post(URL, json=chat_body(stream=stream))
         body = response.read()
@@ -368,7 +377,7 @@ def test_write_failure_keeps_response_and_logs_everything(
         return [
             rec
             for rec in access_logs._caplog.records
-            if rec.name == "gateway.metering" and rec.getMessage() == "usage_record_write_failed"
+            if rec.name == "gateway.billing" and rec.getMessage() == "settlement_failed"
         ]
 
     wait_until(lambda: bool(failures()), message="write failure log")
@@ -381,21 +390,25 @@ def test_write_failure_keeps_response_and_logs_everything(
     usage = fx.stream_chunks()[-1]["usage"] if stream else fx.nonstream_body()["usage"]
     expected = amount(usage["prompt_tokens"], 0, usage["completion_tokens"])
     assert fields["amount"] == str(expected)
+    assert fields["charge_micro"] == round(expected * 1_000_000)
 
     # The alert is logged right after the failure line, from the gateway thread: wait for it.
     def write_failed_alerts() -> list[logging.LogRecord]:
         return [
             r
             for r in access_logs._caplog.records
-            if r.name == "gateway.alert" and r.fields.get("tag") == "usage_record_write_failed"  # type: ignore[attr-defined]
+            if r.name == "gateway.alert" and r.fields.get("tag") == "settlement_failed"  # type: ignore[attr-defined]
         ]
 
     wait_until(lambda: bool(write_failed_alerts()), message="write failure alert")
     assert any(
-        a.fields["tag"] == "usage_record_write_failed"  # type: ignore[attr-defined]
+        a.fields["tag"] == "settlement_failed"  # type: ignore[attr-defined]
         for a in write_failed_alerts()
     )
     assert db.records() == []
+    # Nothing was charged and the hold stays frozen (retries / the sweeper take over).
+    balance = db.balance(gateway.key.customer_id)
+    assert balance.balance_micro == DEFAULT_TEST_BALANCE_MICRO and balance.reserved_micro > 0
 
 
 def test_no_prompt_output_or_key_in_records(gateway: Gateway, db: Db) -> None:

@@ -10,7 +10,11 @@
 #   cost_input / cost_cached / cost_output
 #                  upstream cost, same units: the daytime prices of UPSTREAM_NOTES §8 (night
 #                  prices are not modelled yet, docs/DECISIONS.md D-033).
-#   All six prices are required; the gateway refuses to start without them.
+#   All six prices are required (at most 2 decimal places); the gateway refuses to start
+#                  without them.
+#   default_max_tokens
+#                  injected as max_tokens when the client sends none, and used for the balance
+#                  hold (default 2048, the upstream's documented default).
 #
 # Note (docs/DECISIONS.md D-019): the upstream may answer with a different model than the one
 # requested (e.g. deepseek-v4.1-flash-1017); the log field upstream_model_reported records it.
@@ -18,6 +22,7 @@ models:
   - id: deepseek-v4.1-flash
     upstream_model: deepseek-v4.1-flash
     upstream_url: https://zhenze-huhehaote.cmecloud.cn/v1/chat/completions
+    default_max_tokens: "2048"
     price_input: "2"
     price_cached: "0.04"
     price_output: "8"
