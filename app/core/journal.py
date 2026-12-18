@@ -26,6 +26,11 @@ class Usage(BaseModel):
     key_id: UUID
     upstream_request_id: str | None
     model: str
+    sale_version_id: UUID | None = None
+    cost_version_id: UUID | None = None
+    channel_id: str | None = None
+    sent_model: str | None = None
+    config_revision: int | None = None
     upstream_model_reported: str | None
     stream: bool
     started_at: AwareDatetime

@@ -27,7 +27,7 @@ from app.db.models import (
 )
 from app.db.repo import BalanceRepository
 
-RULES = "daily-v1"
+RULES = "daily-v2-sent-model"
 
 
 def digest(value):

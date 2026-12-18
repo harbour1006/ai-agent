@@ -55,12 +55,13 @@ UPSTREAM_TIMEOUT = "upstream_timeout"
 UPSTREAM_FAILED = "upstream_failed"  # connection lost after the request was sent
 UPSTREAM_BAD_RESPONSE = "upstream_bad_response"  # 2xx body that cannot be parsed / rewritten
 QUEUE_TIMEOUT = "queue_timeout"
+ROUTE_CHANGED = "route_changed"
 KEY_REVOKED = "key_revoked"
 GATEWAY_ERROR = "gateway_error"
 # Stream outcomes after output started are named as in the access log:
 # upstream_stream_error, upstream_idle_timeout, upstream_stream_incomplete, upstream_bad_chunk.
 
-_NOT_SENT = frozenset({QUEUE_TIMEOUT, KEY_REVOKED})
+_NOT_SENT = frozenset({QUEUE_TIMEOUT, KEY_REVOKED, ROUTE_CHANGED})
 _NO_TOKENS = frozenset({UPSTREAM_ERROR, UPSTREAM_UNREACHABLE})
 
 
@@ -162,6 +163,8 @@ class Meter:
             "customer_id": self.customer_id,
             "key_id": self.key_id,
             "model": self.model,
+            **getattr(route, "billing_metadata", {}),
+            "sent_model": log.upstream_model if self.forwarded else None,
             "upstream_model_reported": self.info.response_model,
             "stream": self.stream,
             "started_at": self.started_at,

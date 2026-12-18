@@ -11,11 +11,13 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -194,6 +196,11 @@ class UsageRecord(Base):
     customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"))
     key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"))
     model: Mapped[str] = mapped_column(String(200))  # as requested by the client
+    sale_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    cost_version_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    channel_id: Mapped[str | None] = mapped_column(String(64))
+    sent_model: Mapped[str | None] = mapped_column(String(200))
+    config_revision: Mapped[int | None] = mapped_column(BigInteger)
     upstream_model_reported: Mapped[str | None] = mapped_column(String(200), nullable=True)
     stream: Mapped[bool] = mapped_column(Boolean)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -452,3 +459,87 @@ class UpstreamBalanceSnapshot(Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     operator: Mapped[str] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Revision:
+    revision: Mapped[int] = mapped_column(BigInteger, default=1)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
+class ModelChannel(Revision, Base):
+    __tablename__ = "model_channels"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str]
+    endpoint: Mapped[str]
+    account: Mapped[str]
+    enabled: Mapped[bool]
+
+
+class GateGroup(Revision, Base):
+    __tablename__ = "model_gate_groups"
+    account: Mapped[str] = mapped_column(primary_key=True)
+    group: Mapped[str] = mapped_column(primary_key=True)
+    capacity: Mapped[int]
+    __table_args__ = (CheckConstraint("capacity BETWEEN 1 AND 40"),)
+
+
+class PriceVersion(Base):
+    __tablename__ = "model_price_versions"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    model_id: Mapped[uuid.UUID]
+    kind: Mapped[str]
+    version: Mapped[int]
+    input: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    cached: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    output: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    operator: Mapped[str]
+    reason: Mapped[str]
+    __table_args__ = (
+        UniqueConstraint("model_id", "kind", "version"),
+        UniqueConstraint("model_id", "kind", "id"),
+        CheckConstraint(
+            "kind IN ('sale','cost') AND version>0 AND input>=cached AND cached>=0 AND output>=0 "
+            "AND (kind='cost' OR (cached>0 AND output>0))"
+        ),
+    )
+
+
+class GatewayModel(Revision, Base):
+    __tablename__ = "gateway_models"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(String(200))
+    normalized: Mapped[str] = mapped_column(String(200), unique=True)
+    name: Mapped[str]
+    channel_id: Mapped[str] = mapped_column(ForeignKey("model_channels.id"))
+    upstream_model: Mapped[str]
+    account: Mapped[str]
+    gate_group: Mapped[str]
+    default_max_tokens: Mapped[int]
+    published: Mapped[bool]
+    sale_kind: Mapped[str] = mapped_column(default="sale")
+    cost_kind: Mapped[str] = mapped_column(default="cost")
+    sale_id: Mapped[uuid.UUID]
+    cost_id: Mapped[uuid.UUID]
+    __table_args__ = (
+        CheckConstraint(
+            "normalized=lower(public_id) AND sale_kind='sale' AND cost_kind='cost' "
+            "AND default_max_tokens BETWEEN 1 AND 393216"
+        ),
+        ForeignKeyConstraint(
+            ["account", "gate_group"], ["model_gate_groups.account", "model_gate_groups.group"]
+        ),
+        *(
+            ForeignKeyConstraint(
+                ["id", k + "_kind", k + "_id"],
+                [
+                    "model_price_versions.model_id",
+                    "model_price_versions.kind",
+                    "model_price_versions.id",
+                ],
+            )
+            for k in ("sale", "cost")
+        ),
+    )

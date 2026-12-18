@@ -13,6 +13,7 @@ from app.api.admin import Manager, forbidden, missing, no_store
 from app.api.auth import current_user
 from app.core import overview
 from app.core.admin_operations import key_version
+from app.core.catalog import routes
 from app.core.keys import KEY_PREFIX
 from app.core.margin import utc
 from app.db import admin_queries as queries
@@ -123,7 +124,7 @@ async def customer_usage(request: Request, actor: Reader, customer_id: UUID, int
 
 @router.get("/model-options")
 async def models(request: Request, actor: Manager):
-    return {"models": [model.id for model in request.app.state.proxy.settings.models or []]}
+    return {"models": [model.id for model in await routes(request)]}
 
 
 @router.get("/api-keys")

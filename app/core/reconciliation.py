@@ -25,7 +25,12 @@ if TYPE_CHECKING:
     from app.core.upstream_detail import UpstreamDetail
 
 _TOKENS = ("prompt_tokens", "cached_tokens", "completion_tokens")
-_NOT_SENT = {metering.KEY_REVOKED, metering.QUEUE_TIMEOUT, metering.UPSTREAM_UNREACHABLE}
+_NOT_SENT = {
+    metering.ROUTE_CHANGED,
+    metering.KEY_REVOKED,
+    metering.QUEUE_TIMEOUT,
+    metering.UPSTREAM_UNREACHABLE,
+}
 _FLASH = "deepseek-v4.1-flash"
 
 
@@ -71,6 +76,7 @@ def _finding(
             reasoning_tokens=row.reasoning_tokens,
             outcome=row.outcome,
             model=row.model,
+            sent_model=row.sent_model,
             reported_model=row.upstream_model_reported,
             started_at=_utc(row.started_at).isoformat(),
         )
@@ -118,12 +124,13 @@ def _check_pair(row: UsageRecord, detail: UpstreamDetail) -> ReconciliationFindi
                 or (field == "completion_tokens" and detail.think_tokens)
             )
             (review if uncertain else errors).append(field)
+    sent = row.sent_model or row.model
     if not detail.inference_name:
         review.append("missing_model")
-    elif row.model != detail.inference_name:
+    elif sent != detail.inference_name:
         errors.append("model")
-    if row.upstream_model_reported not in (None, row.model) and not (
-        row.model == _FLASH and row.upstream_model_reported == _FLASH + "-1017"
+    if row.upstream_model_reported not in (None, sent) and not (
+        sent == _FLASH and row.upstream_model_reported == _FLASH + "-1017"
     ):
         review.append("unverified_model_alias")
     status = detail.status_code or ""
@@ -302,7 +309,7 @@ async def compare(
             skipped += 1
             continue
         estimated += row.usage_source == USAGE_ESTIMATED
-        aggregate("local", row.model, row, row)
+        aggregate("local", row.sent_model or row.model, row, row)
         uid = row.upstream_request_id
         group = upstream.get(uid, [])
         if not uid:

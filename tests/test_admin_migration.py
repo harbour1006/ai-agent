@@ -62,3 +62,5 @@ def test_admin_migration(db: Db):
         command.downgrade(config, "0006")
     with pytest.raises(IntegrityError):
         db.run(insert)
+    # SQLite DDL from newer revisions may have committed before 0007 refused.
+    command.upgrade(config, "head")

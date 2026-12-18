@@ -7,5 +7,6 @@ export default defineConfig({
     strictPort: true,
     proxy: { '/api': { target: process.env.API_ORIGIN || 'http://127.0.0.1:8000' } },
   },
-  test: { environment: 'jsdom', include: ['src/**/*.test.tsx'] },
+  // Keep concurrent jsdom/Ant Design renders within the local runner's CPU budget.
+  test: { environment: 'jsdom', maxWorkers: 3, include: ['src/**/*.test.tsx'] },
 })

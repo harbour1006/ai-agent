@@ -3,7 +3,7 @@
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
+from typing import Literal, Self
 
 import yaml
 from pydantic import AwareDatetime, BaseModel, Field, SecretStr, field_validator, model_validator
@@ -106,6 +106,7 @@ class DatabaseSettings(BaseSettings):
     )
 
     # e.g. postgresql+asyncpg://user:<password>@host:5432/gateway. Contains a password: secret.
+    model_config_source: Literal["yaml", "database"] = "yaml"
     database_url: SecretStr
 
 
@@ -141,6 +142,8 @@ class Settings(DatabaseSettings):
     log_upstream_error_body_max_chars: int = 2000
 
     # Upstream concurrency gate and queue (STAGE-2-TASKS.md T2.6).
+    model_fake_url: str = ""
+    model_gate_limit: int = Field(default=32, ge=1, le=40)
     gate_default_concurrency: int = Field(default=32, ge=1)
     queue_timeout_seconds: float = 30.0
     server_busy_retry_after_seconds: int = 5
@@ -218,6 +221,8 @@ class Settings(DatabaseSettings):
             raise ValueError("mock merchant and random signing secret (32+ characters) required")
         if not re.fullmatch(r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}", self.mock_base_url):
             raise ValueError("mock_base_url must use http://127.0.0.1:port")
+        if self.model_config_source == "database":
+            self.models = []
         if self.models is None:
             self.models = load_models(self.models_file)
         if any(
@@ -241,6 +246,8 @@ class Settings(DatabaseSettings):
 
     @model_validator(mode="after")
     def _load_models(self) -> Self:
+        if self.model_config_source == "database":
+            self.models = []
         if self.models is None:
             self.models = load_models(self.models_file)
         missing = sorted({m.upstream_account for m in self.models} - set(self.upstream_keys()))

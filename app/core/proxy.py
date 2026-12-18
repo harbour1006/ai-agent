@@ -25,7 +25,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.config import ModelConfig, Settings
-from app.core import metering
+from app.core import catalog, metering
 from app.core.alerts import ALERT_TAGS, Alerter
 from app.core.auth import Authenticator, invalid_api_key
 from app.core.billing import Settler, hold_amount_micro, prepare_request
@@ -175,7 +175,15 @@ async def _handle(
     log.requested_model = model
     log.stream = stream
 
-    route = ctx.router.resolve(model)
+    if ctx.settings.model_config_source == "database":
+        try:
+            route = ModelRouter(await catalog.routes(request, include_disabled=True)).resolve(model)
+        except GatewayError as exc:
+            return _reject(log, start, exc)
+        if route and not route.enabled:
+            return _reject(log, start, catalog.unavailable())
+    else:
+        route = ctx.router.resolve(model)
     if route is None:
         return _reject(
             log,
@@ -259,6 +267,8 @@ async def _admit_and_forward(
 ) -> Response:
     settings = ctx.settings
     capacity = route.max_concurrency or settings.gate_default_concurrency
+    if isinstance(route, catalog.Snapshot):
+        ctx.gate.configure(route.gate_key, capacity, route.billing_metadata["config_revision"])
     queue_start = time.monotonic()
 
     async def acquire() -> GateSlot:
@@ -288,6 +298,27 @@ async def _admit_and_forward(
         meter.outcome = metering.KEY_REVOKED
         return _reject(log, start, invalid_api_key())
 
+    if isinstance(route, catalog.Snapshot):
+        try:
+            current = ModelRouter(await catalog.routes(request, include_disabled=True)).resolve(
+                route.id
+            )
+        except GatewayError as exc:
+            meter.outcome = metering.ROUTE_CHANGED
+            return _reject(log, start, exc)
+        if (
+            not current
+            or not current.enabled
+            or (current.gate_key, current.upstream_model, current.upstream_url)
+            != (route.gate_key, route.upstream_model, route.upstream_url)
+        ):
+            meter.outcome = metering.ROUTE_CHANGED
+            error = (
+                catalog.unavailable()
+                if current
+                else GatewayError(404, "模型不可用", "invalid_request_error", "model_not_found")
+            )
+            return _reject(log, start, error)
     headers = build_upstream_headers(
         settings.upstream_keys()[route.upstream_account], request.headers
     )

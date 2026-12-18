@@ -148,6 +148,12 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
             state.finished.set()
             return nonstream()
 
+        if scenario == "catalog_hold":
+            if json.loads(body).get("stream") is True:
+                scenario = "hold_stream"
+            else:
+                await asyncio.to_thread(state.hold.acquire, True, 20)
+                return nonstream()
         if scenario == "ok":
             if json.loads(body).get("stream") is True:
                 return sse(tracked(from_list(fx.stream_bytes(fx.stream_chunks()))))
@@ -194,7 +200,11 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
             return sse(tracked(aborting()))
 
         if scenario == "hold_stream":
-            parts = fx.stream_bytes(fx.stream_chunks())
+            parts = (
+                fx.captured_events("captured_stream_a")
+                if request.url.path.startswith("/catalog_hold/")
+                else fx.stream_bytes(fx.stream_chunks())
+            )
 
             async def held() -> AsyncIterator[bytes]:
                 yield parts[0]

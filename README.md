@@ -1,4 +1,4 @@
-# 河北OPC Token平台（阶段 8B：运营首页、客户与 API Key 管理）
+# 河北OPC Token平台（阶段 8C：模型、渠道与价格管理）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
@@ -38,7 +38,7 @@ uv run alembic upgrade head          # 建表 / 升级（读取 DATABASE_URL）
 | `ALERT_WEBHOOK_URL` | 可选告警 Webhook（企业微信机器人格式），留空即关闭；URL 含令牌，按密钥对待 | 空 |
 | `ALERT_DEDUP_SECONDS` | 同一类告警的 Webhook 最短间隔 | 300 |
 
-对外模型在 `config/models.yaml` 中配置：
+默认 YAML 模式的对外模型在 `config/models.yaml` 中配置；数据库模式的切换、调价和回退见文末阶段 8C：
 - `id`：客户在 `model` 里传的值（不区分大小写）；
 - `upstream_model`：发给上游的模型名，省略时与 `id` 相同。只有两者不同时，网关才改写请求体的 `model` 字段；
 - `upstream_url`：上游地址；
@@ -381,7 +381,7 @@ npx --yes pnpm@10.15.1 dev
 
 ## 阶段 8B：运营首页与客户开户
 
-升级前备份目标库，核对 `DATABASE_URL`，再执行 `uv run alembic upgrade head`（0007）。迁移新增管理操作幂等表，有记录时拒绝直接降级。前端在 `frontend/` 执行 `npx --yes pnpm@10.15.1 install --frozen-lockfile`，再执行 `npx --yes pnpm@10.15.1 dev`。
+升级前备份目标库，核对 `DATABASE_URL`，再执行 `uv run alembic upgrade head`（8B 需要 0007，当前 head 见 8C）。迁移新增管理操作幂等表，有记录时拒绝直接降级。前端在 `frontend/` 执行 `npx --yes pnpm@10.15.1 install --frozen-lockfile`，再执行 `npx --yes pnpm@10.15.1 dev`。
 
 **本地验收**：8A 的 `MODELS=[]` 仅适合体验登录，无法选模型。沿用 8A 独立 SQLite 体验库和 WEB_ORIGIN，在项目根目录的新终端中启动假上游与网关：
 
@@ -404,3 +404,25 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no
 - 在 `/admin/api-keys` 管理白名单、RPM 和并发。仅超级管理员可新增 `*`。默认为 60 RPM、并发 5；单 Key 限制不改变上游闸门。明文仅首次提供，响应丢失时核对列表，必要时吊销重签。不得把凭据放进搜索框、截图或工单。停用整个客户会撤销关联会话与邀请；重启用不会复活已吊销 Key。
 - 验证消费请在另一个项目根目录终端明确指向同一演示库：`DATABASE_URL="sqlite+aiosqlite:///$PWD/var/portal/portal.sqlite3" uv run python scripts/gwctl.py balance credit --customer <客户UUID> --amount 10 --reason demo --operator local`。本机示例配置仅回放非流式抓包 E，不能用于真实业务。完整双模型、流式、权限及扣费验证用独立测试环境。
 - 首页按北京时间自然日，最长 90 天；完成率分母是已记录请求数，不含记录前拒绝的调用。缓存和思考不重复累加。净消费按实际模型扣费减消费冲正的入账日统计；当前余额、客户和 Key 存量不随日期改变。页面不轮询。
+
+## 阶段 8C：模型、渠道与价格管理
+
+### 受控切换（仅由负责人在已备份的目标环境执行）
+
+1. 默认 `MODEL_CONFIG_SOURCE=yaml`，旧的 `MODELS` / `MODELS_FILE` 仍生效，目录网页只读。先核实库名、进程环境、单实例和独占的结算日志路径，备份数据库、当前生效配置和日志。在测试副本演练还原。若用了 `MODELS`，先把**实际生效的非敏感配置**整理成待导入文件，不要直接假定仓库 YAML 等于线上配置。切换前清除旧的 `MODELS` 覆盖。
+2. `uv run alembic upgrade head` 升级到 `0008`，只建结构；不会导入、切换、回填旧账或探测网络。核实服务端 `default` 账号凭据已通过环境注入。业务只支持预设按量 Flash 地址；`MODEL_GATE_LIMIT` 是组的服务器硬上限（默认 32，最高 40），初始容量取 YAML 的 `max_concurrency` 或 `GATE_DEFAULT_CONCURRENCY`，必须不超过硬上限。所有对外别名共用同一容量。
+3. 使用下列命令核对差异，确认对外 ID、上游目标、六项单价（输入、缓存、输出）、默认输出、容量、Key 白名单交集和通配授权范围。零毛利不是推荐定价。首次导入须由负责人确认内容；后续变更必须追加 `--revision <预览显示的修订号>`，相同内容重跑不生成版本，未列出项及已有上下架状态保留。批量导入安排在停准入、排空后的维护窗口；运行中日常调整用网页。
+
+```bash
+uv run python scripts/gwctl.py models import --file config/models.yaml --dry-run
+uv run python scripts/gwctl.py models import --file config/models.yaml --apply --operator local --reason '初始配置核对通过'
+```
+
+4. 停止新请求，排空在途并核对冻结、失败重放和 `uv run python scripts/gwctl.py balance verify`。确认配置对等后，在网关及运维 CLI 统一设置 `MODEL_CONFIG_SOURCE=database` 并重启单实例；复查后台目录、授权 Key 的 `/v1/models` 与余额，再开放准入。未初始化、缺凭据、目录损坏或读库失败不回退接单。全部下架时列表为空，渠道停用不改变上架状态。“配置就绪”不代表上游实时健康。
+5. 本地假上游必须隔离：阶段 5 演示库按原有规则开启模拟支付，`MODEL_FAKE_URL` 设为 `config/models.demo.yaml` 中完全相同的环回地址，导入文件改用该文件；自动化测试使用 `APP_ENV=test` 和独立本机 `*_test` 或 `gateway_test.sqlite3`。8A 空目录、8B 旧体验仍可用 YAML 模式。禁止将假端点配置用于业务。
+
+### 日常变更及回退
+
+- 管理页面 `/admin/models`、`/admin/prices`、`/admin/channels` 共用 `GET /api/admin/catalog`。超级管理员经 CSRF 验证后，以 `POST /api/admin/catalog` 提交操作、预期目录修订、原因、明确确认和 `Idempotency-Key`；同标识异参或过期编辑返回 409，刷新核实再操作。不要在名称或原因填写隐私、凭据。运营仅看业务信息和售价，财务可查双价，客户无权访问。新增模型默认下架，重新上架恢复原授权，`*` 包含新增上架项。
+- 售价和成本是十进制字符串，元/百万 token，至多两位小数；不接受低于成本的售价。修改后只影响后续准入，排队请求不换价，停用、下架在转发前复核。价格恢复复制旧单价创建新版本，不改历史。旧账无版本时按“历史版本未知”处理。对账使用实际发送模型名，缺失则按原请求名；经营报表仍按客户请求模型统计。
+- 优先在价格历史恢复或发布新修订。紧急切回 YAML 必须先停准入、排空、检查日志及冻结，保留现场备份，逐项核对回退文件与**当前**有效价格、上架状态和容量（不可重新开放已停用渠道或下架模型）。记录变更单、操作人、原因、时间、目录修订与文件摘要，明确切为 `yaml` 后重启并复查；严禁删历史、降级丢表、双写或自动回退。恢复数据库模式前重新预览和审核差异。

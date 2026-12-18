@@ -45,6 +45,8 @@ class GateSlot:
 
 
 class ConcurrencyGate(Protocol):
+    def configure(self, key: str, capacity: int, revision: int) -> None: ...
+
     async def acquire(
         self, gate_key: str, capacity: int, customer: Hashable, queue_timeout: float
     ) -> GateSlot: ...
@@ -78,12 +80,27 @@ class _GateState:
 class InMemoryConcurrencyGate:
     def __init__(self) -> None:
         self._gates: dict[str, _GateState] = {}
+        self._revisions: dict[str, int] = {}
+
+    def configure(self, key: str, capacity: int, revision: int) -> None:
+        if revision <= self._revisions.get(key, 0):
+            return
+        self._revisions[key] = revision
+        state = self._gates.setdefault(key, _GateState(capacity))
+        state.capacity = capacity
+        while state.in_use < capacity:
+            waiter = state.next_waiter()
+            if waiter is None:
+                break
+            state.in_use += 1
+            waiter.set_result(None)
 
     def _state(self, gate_key: str, capacity: int) -> _GateState:
         state = self._gates.get(gate_key)
         if state is None:
             state = self._gates[gate_key] = _GateState(capacity)
-        state.capacity = capacity  # follows configuration
+        if gate_key not in self._revisions:
+            state.capacity = capacity
         return state
 
     async def acquire(

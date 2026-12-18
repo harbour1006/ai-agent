@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin import missing, no_store, write
 from app.core.admin_operations import AdminOperations
+from app.core.catalog import routes
 from app.core.errors import GatewayError
 from app.core.keys import KEY_PREFIX
 from app.db.repo import ManagementConflict, NotFoundError
@@ -69,7 +70,11 @@ def _token(request: Request) -> str:
 async def _operation(request: Request):
     try:
         async with write(request) as (db, actor):
-            models = request.app.state.proxy.settings.models or []
+            models = (
+                await routes(request, db)
+                if request.url.path.endswith("/api-keys") or request.method == "PATCH"
+                else []
+            )
             yield AdminOperations(db, actor, [model.id for model in models])
     except NotFoundError:
         raise missing() from None

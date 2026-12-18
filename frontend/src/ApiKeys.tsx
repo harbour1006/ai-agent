@@ -105,7 +105,7 @@ function Editor({ user, row, customer, models, busy, save }: {
     <Form.Item label="允许模型" name="allowed_models" hidden={all} rules={!row && !all ? [{ type: 'array', required: true, min: 1, message: '请至少选择一个模型' }] : []}
       extra={!all && row && !selected.length ? '空白名单将禁用全部模型。' : undefined}>
       <Select mode="multiple" virtual={false} allowClear placeholder="请选择对外模型" options={[
-        ...models.map(value => ({ value, label: value })), ...unavailable.map(value => ({ value, label: `${value}（不可用）` })),
+        ...models.map(value => ({ value, label: value })), ...unavailable.filter(value => selected.includes(value)).map(value => ({ value, label: `${value}（不可用）` })),
       ]} />
     </Form.Item>
     {!models.length && <Alert type="warning" message="暂无已配置的对外模型" />}

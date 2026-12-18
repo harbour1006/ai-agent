@@ -98,7 +98,16 @@ async def run_report(
         _margin(report)
         return 0
 
-    validate_account(args.account, settings.models_file)
+    if settings.model_config_source == "database":
+        from app.core.catalog import ACCOUNT, CHANNEL
+        from app.db.models import ModelChannel
+
+        async with sessions() as session:
+            channel = await session.get(ModelChannel, CHANNEL)
+            if not channel or channel.account != args.account or channel.account != ACCOUNT:
+                raise ValueError("upstream balance requires a single matching configured account")
+    else:
+        validate_account(args.account, settings.models_file)
     now = datetime.now(UTC)
     if args.action == "snapshot":
         async with sessions.begin() as session:

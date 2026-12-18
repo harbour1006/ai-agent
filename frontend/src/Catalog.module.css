@@ -1,0 +1,35 @@
+.page, .editor { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; overflow-wrap: anywhere; color: var(--ink); font-variant-numeric: tabular-nums; }
+.page h1 { font-size: 26px; }
+.page h2 { font-size: 18px; }
+.page small { display: block; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.panel { padding: clamp(16px,2.3vw,30px); border-radius: 16px; border: 1px solid var(--line); background: white; }
+.bar, .row, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.bar > button, .row .actions { margin-left: auto; }
+.bar > :global(.ant-input-affix-wrapper), .bar > :global(.ant-select):first-child { width: min(100%,360px); }
+.bar > :global(.ant-select):not(:first-child) { width: 125px; }
+.row { padding: 18px 0; border-top: 1px solid var(--line); margin-top: 12px; gap: 18px 32px; font-size: 14px; }
+.row:last-child { padding-bottom: 0; }
+.identity { flex: 1 1 165px; }
+.panel > h2 { margin-top: 22px; }
+.panel > h2:first-child { margin-top: 0; }
+.prices { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: right; }
+.prices caption { text-align: left; color: var(--muted); padding: 22px 0 12px; font-size: 14px; }
+.prices th, .prices td { padding: 16px; border-bottom: 1px solid var(--line); }
+.prices th { font-weight: 500; font-size: 14px; }
+.prices td { font-weight: 600; }
+.prices th:first-child { text-align: left; }
+.prices thead { background: #f3f6fc; }
+.prices tbody tr:first-child { color: var(--blue); }
+.editor { margin: 18px 0; gap: 14px; }
+.editor label { display: grid; min-width: 0; gap: 5px; }
+.grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+.actions { justify-content: flex-end; gap: 8px; }
+@media (max-width: 620px) {
+  .bar { gap: 8px; }
+  .page h1 { font-size: 20px; }
+  .row { gap: 12px; }
+  .row .identity { flex: 1 1 65%; }
+  .row > div:not(.actions,.identity) { flex: 1 1 45%; }
+  .prices th, .prices td { padding: 12px 2px; font-size: 13px; }
+  .grid { gap: 5px; font-size: 13px; }
+}

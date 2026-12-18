@@ -45,8 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.config import (  # noqa: E402
     DEFAULT_KEY_CONCURRENCY_LIMIT,
     DEFAULT_KEY_RPM_LIMIT,
-    DEFAULT_MODELS_FILE,
     DatabaseSettings,
+    OperationsSettings,
     Settings,
     load_models,
 )
@@ -81,6 +81,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gwctl", description="Model gateway management")
     groups = parser.add_subparsers(dest="group", required=True)
 
+    imp = (
+        groups.add_parser("models")
+        .add_subparsers(dest="action", required=True)
+        .add_parser("import")
+    )
+    imp.add_argument("--file", required=True)
+    imp.add_argument("--operator", type=_operator)
+    imp.add_argument("--reason")
+    imp.add_argument("--revision", type=int)
+    mode = imp.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
     write = argparse.ArgumentParser(add_help=False)
     write.add_argument("--operator", type=_operator, required=True, help="declared operator ID")
 
@@ -198,10 +210,10 @@ def beijing_day_range(date_from: date, date_to: date) -> tuple[datetime, datetim
     return start.astimezone(UTC), end.astimezone(UTC)
 
 
-def _warn_unknown_models(models: list[str] | None) -> None:
+def _warn_unknown_models(models: list[str] | None, settings) -> None:
     if not models:
         return
-    known = {m.id.lower() for m in load_models(DEFAULT_MODELS_FILE)}
+    known = {m.id.lower() for m in load_models(settings.models_file)}
     unknown = [m for m in models if m != "*" and m.lower() not in known]
     if unknown:
         print(f"warning: not in config/models.yaml: {', '.join(unknown)}", file=sys.stderr)
@@ -280,7 +292,6 @@ async def run(args: argparse.Namespace, repo: Repository) -> int:
             )
             print(f"customer {args.customer_id} {args.action}d")
         case ("key", "issue"):
-            _warn_unknown_models(args.models)
             key, plaintext = await repo.issue_key(
                 args.customer,
                 args.name,
@@ -296,7 +307,6 @@ async def run(args: argparse.Namespace, repo: Repository) -> int:
             for key in await repo.list_keys(args.customer):
                 print(_key_line(key))
         case ("key", "update"):
-            _warn_unknown_models(args.models)
             key = await repo.update_key(
                 args.key_id,
                 rpm_limit=args.rpm,
@@ -387,6 +397,54 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     engine = create_engine(url)
     sessions = create_session_factory(engine)
     try:
+        if args.group == "key" and args.action in ("issue", "update") and args.models:
+            config = OperationsSettings(database_url=url)
+            if config.model_config_source == "database":
+                from app.core.catalog import CHANNEL, read_rows
+                from app.db.models import ModelChannel
+                from app.db.repo import Management
+
+                async with sessions.begin() as db:
+                    await db.get(ModelChannel, CHANNEL, with_for_update=True)
+                    try:
+                        rows = await read_rows(db, Settings(database_url=url))
+                    except ValueError:
+                        raise ValueError("model configuration unavailable") from None
+                    known = {m.normalized for c, _, m, _, _ in rows if m.published and c.enabled}
+                    changes = Management(db, args.operator)
+                    if args.action == "update":
+                        key = await changes.editable_key(args.key_id)
+                        known.update(x.lower() for x in key.allowed_models)
+                    if args.models != ["*"] and any(x.lower() not in known for x in args.models):
+                        raise ValueError("unknown or unavailable model")
+                    if args.action == "issue":
+                        key, plaintext = await changes.issue_key(
+                            args.customer, args.name, args.models, args.rpm, args.concurrency
+                        )
+                    else:
+                        key = changes.update_key(
+                            key,
+                            rpm_limit=args.rpm,
+                            concurrency_limit=args.concurrency,
+                            allowed_models=args.models,
+                        )
+                print(_key_line(key))
+                if args.action == "issue":
+                    print("API key (shown only once, store it now):")
+                    print(plaintext)
+                return 0
+            _warn_unknown_models(args.models, config)
+        if args.group == "models":
+            from app.core.catalog import import_models
+
+            try:
+                config = Settings(database_url=url, model_config_source="database")
+                async with sessions.begin() as db:
+                    await import_models(db, config, args)
+                return 0
+            except Exception:
+                print("error: 导入失败，请核对文件、环境、价格、修订号与操作参数", file=sys.stderr)
+                return 1
         if args.group == "user":
             from scripts.identity import run_identity
 
