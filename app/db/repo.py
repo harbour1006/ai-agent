@@ -10,6 +10,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core import audit
 from app.core.audit import record_audit
 from app.core.keys import generate_key
 from app.db.models import (
@@ -108,6 +109,168 @@ class UsageSummary:
     needs_reconcile: int
 
 
+class ManagementConflict(ValueError):
+    pass
+
+
+def key_settings(key: ApiKey) -> dict:
+    return {
+        "allowed_models": list(key.allowed_models),
+        "rpm_limit": key.rpm_limit,
+        "concurrency_limit": key.concurrency_limit,
+    }
+
+
+class Management:
+    """Customer and key changes within the caller's transaction, shared by CLI and web."""
+
+    def __init__(self, session: AsyncSession, operator: str | None, *, web: bool = False):
+        self.session = session
+        self.operator = operator
+        self.web = web
+
+    def _audit(
+        self, action: str, kind: str, target: uuid.UUID, details: dict | None = None
+    ) -> None:
+        if self.operator is not None:
+            if self.web:
+                details = {"source": "web", **(details or {})}
+            audit.record_audit(self.session, self.operator, action, kind, target, details)
+
+    async def customer(self, customer_id: uuid.UUID) -> Customer:
+        customer = await self.session.get(Customer, customer_id, with_for_update=True)
+        if customer is None:
+            raise NotFoundError(f"customer {customer_id} not found")
+        return customer
+
+    async def active_customer(self, customer_id: uuid.UUID) -> Customer:
+        customer = await self.customer(customer_id)
+        if customer.status != CUSTOMER_ACTIVE:
+            raise ManagementConflict("customer_disabled")
+        return customer
+
+    async def editable_key(self, key_id: uuid.UUID) -> ApiKey:
+        # Always lock customer before key so disablement and revocation cannot race an edit.
+        owner = await self.session.scalar(select(ApiKey.customer_id).where(ApiKey.id == key_id))
+        if owner is None:
+            raise NotFoundError(f"key {key_id} not found")
+        await self.active_customer(owner)
+        key = await self.session.get(ApiKey, key_id, with_for_update=True)
+        if not key or key.customer_id != owner:
+            raise NotFoundError(f"key {key_id} not found")
+        if key.status == KEY_REVOKED:
+            raise ManagementConflict("key_revoked")
+        return key
+
+    async def create_customer(self, name: str) -> Customer:
+        now = utcnow()
+        customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=now)
+        self.session.add(customer)
+        await self.session.flush()
+        self.session.add(
+            CustomerBalance(
+                customer_id=customer.id, balance_micro=0, reserved_micro=0, updated_at=now
+            )
+        )
+        self._audit("customer.create", "customer", customer.id)
+        return customer
+
+    async def set_customer_status(self, customer_id: uuid.UUID, enabled: bool) -> None:
+        status = CUSTOMER_ACTIVE if enabled else CUSTOMER_DISABLED
+        customer = await self.customer(customer_id)
+        if customer.status == status:
+            return
+        customer.status = status
+        if not enabled:
+            members = select(User.id).where(User.customer_id == customer_id)
+            now = utcnow()
+            await self.session.execute(
+                update(UserSession)
+                .where(UserSession.user_id.in_(members), UserSession.revoked_at.is_(None))
+                .values(revoked_at=now, revoke_reason="customer_disabled")
+            )
+            await self.session.execute(
+                update(UserInvitation)
+                .where(
+                    UserInvitation.user_id.in_(members),
+                    UserInvitation.used_at.is_(None),
+                    UserInvitation.revoked_at.is_(None),
+                )
+                .values(revoked_at=now)
+            )
+        action = "customer.enable" if enabled else "customer.disable"
+        self._audit(action, "customer", customer_id)
+
+    async def issue_key(
+        self,
+        customer_id: uuid.UUID,
+        name: str,
+        allowed_models: list[str],
+        rpm_limit: int,
+        concurrency_limit: int,
+    ) -> tuple[ApiKey, str]:
+        """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
+        await self.active_customer(customer_id)
+        new = generate_key()
+        key = ApiKey(
+            customer_id=customer_id,
+            name=name,
+            key_prefix=new.prefix,
+            key_last4=new.last4,
+            key_hash=new.key_hash,
+            status=KEY_ACTIVE,
+            allowed_models=list(allowed_models),
+            rpm_limit=rpm_limit,
+            concurrency_limit=concurrency_limit,
+            created_at=utcnow(),
+        )
+        self.session.add(key)
+        await self.session.flush()
+        details = {
+            "customer_id": str(customer_id),
+            "rpm_limit": rpm_limit,
+            "concurrency_limit": concurrency_limit,
+            "model_count": len(allowed_models),
+        }
+        if self.web:
+            details["allowed_models"] = allowed_models
+        self._audit("key.issue", "key", key.id, details)
+        return key, new.plaintext
+
+    async def revoke_key(self, key_id: uuid.UUID) -> None:
+        key = await self.session.get(ApiKey, key_id, with_for_update=True)
+        if key is None:
+            raise NotFoundError(f"key {key_id} not found")
+        if key.status != KEY_REVOKED:
+            key.status = KEY_REVOKED
+            key.revoked_at = utcnow()
+            self._audit("key.revoke", "key", key_id)
+
+    def update_key(
+        self,
+        key: ApiKey,
+        *,
+        rpm_limit: int | None = None,
+        concurrency_limit: int | None = None,
+        allowed_models: list[str] | None = None,
+    ) -> ApiKey:
+        before = key_settings(key)
+        changes = {}
+        if rpm_limit is not None:
+            changes["rpm_limit"] = rpm_limit
+            key.rpm_limit = rpm_limit
+        if concurrency_limit is not None:
+            changes["concurrency_limit"] = concurrency_limit
+            key.concurrency_limit = concurrency_limit
+        if allowed_models is not None:
+            changes["model_count"] = len(allowed_models)
+            key.allowed_models = list(allowed_models)
+        if self.web:
+            changes = {"before": before, "after": key_settings(key)}
+        self._audit("key.update", "key", key.id, changes)
+        return key
+
+
 class Repository:
     def __init__(self, sessions: async_sessionmaker) -> None:
         self._sessions = sessions
@@ -160,18 +323,8 @@ class Repository:
 
     async def create_customer(self, name: str, *, operator: str | None = None) -> Customer:
         async with self._sessions.begin() as session:
-            now = utcnow()
-            customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=now)
-            session.add(customer)
-            await session.flush()
-            session.add(
-                CustomerBalance(
-                    customer_id=customer.id, balance_micro=0, reserved_micro=0, updated_at=now
-                )
-            )
-            if operator is not None:
-                record_audit(session, operator, "customer.create", "customer", customer.id)
-        return customer
+            changes = Management(session, operator)
+            return await changes.create_customer(name)
 
     async def list_customers(self) -> Sequence[Customer]:
         async with self._sessions() as session:
@@ -181,33 +334,9 @@ class Repository:
     async def set_customer_status(
         self, customer_id: uuid.UUID, enabled: bool, *, operator: str | None = None
     ) -> None:
-        status = CUSTOMER_ACTIVE if enabled else CUSTOMER_DISABLED
         async with self._sessions.begin() as session:
-            result = await session.execute(
-                update(Customer).where(Customer.id == customer_id).values(status=status)
-            )
-            if result.rowcount == 0:
-                raise NotFoundError(f"customer {customer_id} not found")
-            if not enabled:
-                members = select(User.id).where(User.customer_id == customer_id)
-                now = utcnow()
-                await session.execute(
-                    update(UserSession)
-                    .where(UserSession.user_id.in_(members), UserSession.revoked_at.is_(None))
-                    .values(revoked_at=now, revoke_reason="customer_disabled")
-                )
-                await session.execute(
-                    update(UserInvitation)
-                    .where(
-                        UserInvitation.user_id.in_(members),
-                        UserInvitation.used_at.is_(None),
-                        UserInvitation.revoked_at.is_(None),
-                    )
-                    .values(revoked_at=now)
-                )
-            if operator is not None:
-                action = "customer.enable" if enabled else "customer.disable"
-                record_audit(session, operator, action, "customer", customer_id)
+            changes = Management(session, operator)
+            return await changes.set_customer_status(customer_id, enabled)
 
     async def issue_key(
         self,
@@ -220,39 +349,11 @@ class Repository:
         operator: str | None = None,
     ) -> tuple[ApiKey, str]:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
-        new = generate_key()
         async with self._sessions.begin() as session:
-            if await session.get(Customer, customer_id) is None:
-                raise NotFoundError(f"customer {customer_id} not found")
-            key = ApiKey(
-                customer_id=customer_id,
-                name=name,
-                key_prefix=new.prefix,
-                key_last4=new.last4,
-                key_hash=new.key_hash,
-                status=KEY_ACTIVE,
-                allowed_models=list(allowed_models),
-                rpm_limit=rpm_limit,
-                concurrency_limit=concurrency_limit,
-                created_at=utcnow(),
+            changes = Management(session, operator)
+            return await changes.issue_key(
+                customer_id, name, allowed_models, rpm_limit, concurrency_limit
             )
-            session.add(key)
-            if operator is not None:
-                await session.flush()
-                record_audit(
-                    session,
-                    operator,
-                    "key.issue",
-                    "key",
-                    key.id,
-                    {
-                        "customer_id": str(customer_id),
-                        "rpm_limit": rpm_limit,
-                        "concurrency_limit": concurrency_limit,
-                        "model_count": len(allowed_models),
-                    },
-                )
-        return key, new.plaintext
 
     async def list_keys(self, customer_id: uuid.UUID | None = None) -> Sequence[ApiKey]:
         stmt = select(ApiKey).order_by(ApiKey.created_at)
@@ -263,14 +364,8 @@ class Repository:
 
     async def revoke_key(self, key_id: uuid.UUID, *, operator: str | None = None) -> None:
         async with self._sessions.begin() as session:
-            key = await session.get(ApiKey, key_id)
-            if key is None:
-                raise NotFoundError(f"key {key_id} not found")
-            if key.status != KEY_REVOKED:
-                key.status = KEY_REVOKED
-                key.revoked_at = utcnow()
-            if operator is not None:
-                record_audit(session, operator, "key.revoke", "key", key_id)
+            changes = Management(session, operator)
+            return await changes.revoke_key(key_id)
 
     async def update_key(
         self,
@@ -282,22 +377,13 @@ class Repository:
         operator: str | None = None,
     ) -> ApiKey:
         async with self._sessions.begin() as session:
-            key = await session.get(ApiKey, key_id)
-            if key is None:
-                raise NotFoundError(f"key {key_id} not found")
-            changes = {}
-            if rpm_limit is not None:
-                changes["rpm_limit"] = rpm_limit
-                key.rpm_limit = rpm_limit
-            if concurrency_limit is not None:
-                changes["concurrency_limit"] = concurrency_limit
-                key.concurrency_limit = concurrency_limit
-            if allowed_models is not None:
-                changes["model_count"] = len(allowed_models)
-                key.allowed_models = list(allowed_models)
-            if operator is not None:
-                record_audit(session, operator, "key.update", "key", key_id, changes)
-        return key
+            changes = Management(session, operator)
+            return changes.update_key(
+                await changes.editable_key(key_id),
+                rpm_limit=rpm_limit,
+                concurrency_limit=concurrency_limit,
+                allowed_models=allowed_models,
+            )
 
     # --- usage records (stage 3) ----------------------------------------------------------
 

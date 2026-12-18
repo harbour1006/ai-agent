@@ -1,21 +1,28 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { AppstoreOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons'
+import { AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons'
 import { Alert, Avatar, Button, Drawer, Result, Spin } from 'antd'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, expiredEvent, type User } from './api'
 import { Auth } from './Auth'
 import { Brand, Core } from './Brand'
-import Management from './Management'
+
 import styles from './App.module.css'
 
+const Management = lazy(() => import('./Management'))
+const Overview = lazy(() => import('./Overview'))
+const Customers = lazy(() => import('./Customers'))
+const ApiKeys = lazy(() => import('./ApiKeys'))
+const customers = '/admin/customers'
+const keys = '/admin/api-keys'
+const customerPath = /^\/admin\/customers\/([a-f0-9-]{36})$/i
 const roles = { super_admin: '超级管理员', operator: '运营管理员', finance: '财务管理员', customer: '客户' }
 const security = '/account/security'
 const management = ['/admin/users', '/admin/invitations']
 const home = (user: User) => user.role === 'customer' ? '/console' : '/admin'
 const canManage = (user: User) => ['super_admin', 'operator'].includes(user.role) && user.permissions.includes('manage_users')
 const display = (user: User) => user.display_name || user.username
-const title = (user: User) => user.role === 'customer' ? '客户工作区' : '管理工作区'
+const title = (user: User) => user.role === 'customer' ? '客户工作区' : '运营首页'
 
 export function takeToken() {
   if (!['/activate', '/reset-password'].includes(location.pathname)) return
@@ -81,14 +88,19 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
   const nav = <nav className={styles.nav}>
     <Brand />
     <NavLink end onClick={() => setOpen(false)} to={home(user)}><AppstoreOutlined />{title(user)}</NavLink>
+    {user.role !== 'customer' && <NavLink onClick={() => setOpen(false)} to={customers}><BankOutlined />客户管理</NavLink>}
     {canManage(user) && <>
+      <NavLink onClick={() => setOpen(false)} to={keys}><KeyOutlined />API Key 管理</NavLink>
       <NavLink onClick={() => setOpen(false)} to="/admin/users"><TeamOutlined />账号管理</NavLink>
       <NavLink onClick={() => setOpen(false)} to="/admin/invitations"><MailOutlined />邀请管理</NavLink>
     </>}
     <NavLink onClick={() => setOpen(false)} to={security}><SafetyOutlined />账号安全</NavLink>
   </nav>
   let content
-  if (pathname === home(user)) content = <Workspace user={user} />
+  const customerId = customerPath.exec(pathname)?.[1]
+  if (pathname === home(user)) content = user.role === 'customer' ? <Workspace user={user} /> : <Overview user={user} />
+  else if ((pathname === customers || customerId) && user.role !== 'customer') content = <Customers key={pathname} user={user} customerId={customerId} />
+  else if (pathname === keys && canManage(user)) content = <ApiKeys user={user} />
   else if (pathname === security) content = <Auth action="change-password" onDone={(_, notice) => leave(notice)} />
   else if (management.includes(pathname) && canManage(user)) {
     content = <Management key={pathname} user={user} view={pathname === management[0] ? 'users' : 'invitations'} />
@@ -103,7 +115,7 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
         <div className={styles.person}><Avatar>{Array.from(display(user))[0]}</Avatar><span>{display(user)}</span></div>
         <Button type="text" aria-label="退出登录" icon={<LogoutOutlined />} loading={busy} onClick={logout}>退出登录</Button>
       </header>
-      <main>{failed && <Alert type="error" message="退出失败，请重试。" showIcon />}{content}</main>
+      <main>{failed && <Alert type="error" message="退出失败，请重试。" showIcon />}<Suspense fallback={<Loading />}>{content}</Suspense></main>
     </div>
   </div>
 }
@@ -152,6 +164,6 @@ export default function App({ initialToken }: { initialToken?: string }) {
         navigate(user ? home(user) : '/login', {replace:true, state: notice})
       }} />
   }
-  if (!['/', '/admin', '/console', security, ...management].includes(pathname)) return <><Brand /><Failure /></>
+  if (!['/', '/admin', '/console', security, customers, keys, ...management].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
   return <Protected />
 }

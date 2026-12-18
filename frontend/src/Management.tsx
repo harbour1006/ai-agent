@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { CopyOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Empty, Form, Input, Modal, Pagination, Result, Select, Spin, Tag } from 'antd'
@@ -60,13 +61,13 @@ function CustomerField({ userId }: { userId: string }) {
   </>
 }
 
-function InviteForm({ user, busy, submit }: { user: User; busy: boolean; submit: (values: NewAccount) => void }) {
+function InviteForm({ user, busy, submit, customer }: { user: User; busy: boolean; submit: (values: NewAccount) => void; customer?: Customer }) {
   const [form] = Form.useForm<NewAccount>()
   const role = Form.useWatch('role', form) ?? 'customer'
   return <Form form={form} id="invite-form" layout="vertical" disabled={busy} autoComplete="off"
     initialValues={{ role: 'customer' }} onFinish={values => submit({
       ...values, username: values.username.trim(), email: values.email.trim(), display_name: values.display_name.trim(),
-      customer_id: values.role === 'customer' ? values.customer_id : null,
+      customer_id: customer?.id ?? (values.role === 'customer' ? values.customer_id : null),
     })}>
     <Form.Item label="用户名" name="username" rules={[
       { required: true, whitespace: true, message: '请输入用户名' }, { pattern: /^[^@]+$/, message: '用户名不能含 @' },
@@ -78,9 +79,11 @@ function InviteForm({ user, busy, submit }: { user: User; busy: boolean; submit:
       <Input placeholder="账号持有人的姓名或称呼" />
     </Form.Item>
     <Form.Item label="角色" name="role">
-      <Select disabled={busy || user.role !== 'super_admin'} options={options(user.role === 'super_admin' ? roles : { customer: roles.customer })} />
+      <Select disabled={busy || !!customer || user.role !== 'super_admin'} options={options(user.role === 'super_admin' ? roles : { customer: roles.customer })} />
     </Form.Item>
-    {role === 'customer' ? <CustomerField userId={user.id} /> : <Alert showIcon type="warning" message={`将授予${roles[role]}权限，请核对身份。`} />}
+    {customer ? <Alert type="info" showIcon message="请确认网页登录账号的归属" description={<div className={styles.subject}>
+      所属客户：<strong>{customer.name}</strong><small className={styles.detail}>{customer.id}</small>
+    </div>} /> : role === 'customer' ? <CustomerField userId={user.id} /> : <Alert showIcon type="warning" message={`将授予${roles[role]}权限，请核对身份。`} />}
   </Form>
 }
 
@@ -91,7 +94,7 @@ const actions = {
   'reset-link': ['重置密码', '请先核实本人身份。签发后，现有会话和旧密码立即失效。即使链接过期或被撤销，也需完成重置才能登录。'],
   reissue: ['重新邀请', '旧激活链接将立即失效，请将新链接安全转交给本人。'],
 }
-type Action = { kind: keyof typeof actions; target: User | Invitation } | { kind: 'create' }
+type Action = { kind: keyof typeof actions; target: User | Invitation } | { kind: 'create'; customer?: Customer }
 
 function LinkDialog({ link, close }: { link: string; close: () => void }) {
   const [feedback, setFeedback] = useState('')
@@ -166,7 +169,7 @@ function ActionDialog({ user, action, close }: { user: User; action: Action; clo
         : <Button key="confirm" type="primary" danger={action.kind !== 'enable' && action.kind !== 'reissue'} loading={busy}
             onClick={() => void submit()}>确认{label}</Button>,
     ]}>
-    {create ? <InviteForm user={user} busy={busy} submit={submit} /> : <>
+    {create ? <InviteForm user={user} busy={busy} submit={submit} customer={action.customer} /> : <>
       <p className={styles.subject}>账号：<strong>{action.target.username}</strong>
         {'purpose' in action.target && (action.target.purpose === 'activate' ? ' · 激活链接' : ' · 重置链接')}</p>
       <p>{description}</p>
@@ -177,6 +180,21 @@ function ActionDialog({ user, action, close }: { user: User; action: Action; clo
 
 function Directory({ user, view }: Props) {
   const users = view === 'users'
+  const [paramsIn, setParams] = useSearchParams()
+  const invite = users ? paramsIn.get('invite') : null
+  const target = useQuery({
+    queryKey: ['operations', user.id, 'invite', invite],
+    enabled: invite !== null,
+    queryFn: async () => {
+      const query = new URLSearchParams({ q: invite ?? '', page: '1', page_size: String(pageSize) })
+      const matches = await api<Page<Customer>>(`/api/admin/customer-options?${query}`)
+      const customer = matches.items.find(item => item.id === invite)
+      if (!customer) throw new Error()
+      return customer
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
   const [page, setPage] = useState(1)
   const [filters, setFilters] = useState<Record<string, string>>({})
   const [action, setAction] = useState<Action>()
@@ -210,7 +228,7 @@ function Directory({ user, view }: Props) {
       <div><h1>{users ? '账号管理' : '邀请管理'}</h1>
         <p>{users ? '管理网页登录权限。停用账号不会影响模型 Key。' : '查看激活与密码重置记录。完整链接仅在签发时显示。'}</p>
       </div>
-      <Button type="primary" icon={<PlusOutlined />} onClick={() => setAction({ kind: 'create' })}>新建邀请</Button>
+      <Button type="primary" disabled={invite !== null} icon={<PlusOutlined />} onClick={() => setAction({ kind: 'create' })}>新建邀请</Button>
     </div>
     {notice && <Alert type="success" message={notice} showIcon closable onClose={() => setNotice('')} />}
     <div className={styles.panel}>
@@ -252,7 +270,12 @@ function Directory({ user, view }: Props) {
         </div>
       </>}
     </div>
-    {action && <ActionDialog user={user} action={action} close={message => { setAction(undefined); setNotice(message ?? '') }} />}
+    {invite !== null ? target.isPending ? <Modal open footer={null} onCancel={() => setParams({}, { replace: true })}><Spin /> 正在核对所属客户…</Modal>
+      : target.isError ? <Modal open title="无法确认所属客户" okText="重试" cancelText="取消"
+        onCancel={() => setParams({}, { replace: true })} onOk={() => void target.refetch()}>
+        请检查网络，并确认客户存在且已启用。
+      </Modal> : <ActionDialog key={invite} user={user} action={{ kind: 'create', customer: target.data }} close={() => setParams({}, { replace: true })} />
+      : action && <ActionDialog user={user} action={action} close={message => { setAction(undefined); setNotice(message ?? '') }} />}
   </section>
 }
 

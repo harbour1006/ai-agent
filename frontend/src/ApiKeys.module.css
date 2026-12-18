@@ -1,0 +1,45 @@
+.page { min-width: 0; color: #182e4c; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
+.heading, .footer, .end { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.heading h1 { margin: 0; font-size: 24px; line-height: 1.4; }
+.heading p, .note, .footer, .list small, .times, .subject small { font-size: 13px; color: #566985; overflow-wrap: anywhere; }
+.heading p, .note { margin: 6px 0 0; }
+.panel { background: white; border: 1px solid #e1e8f2; border-radius: 14px; box-shadow: 0 4px 14px rgb(30 66 108 / 4%); overflow: hidden; }
+.toolbar, .range, .pair { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.toolbar { grid-template-columns: minmax(0, 300px) minmax(0, 260px) 130px auto; align-items: start; }
+.toolbar > button { justify-self: end; }
+.toolbar, .footer { padding: 18px 22px; }
+.toolbar > *, .pair > *, .range > * { min-width: 0; }
+.empty { padding: 42px 0; text-align: center; }
+.list, .trend { width: 100%; border-collapse: collapse; font-size: 14px; text-align: left; table-layout: fixed; overflow-wrap: anywhere; }
+.list :is(td, th), .trend :is(td, th) { padding: 16px 10px; border-bottom: 1px solid #edf1f6; line-height: 1.65; }
+.list th, .trend th { padding-block: 12px; background: #f4f7fc; color: #485c78; font-size: 13px; font-weight: 600; }
+.list tr:hover td { background: #f8fbff; }
+.list tr > :first-child { padding-left: 22px; width: 26%; }
+.list th:nth-child(3) { width: 12%; }
+.list th:nth-child(4) { width: 25%; }
+.list tr > :last-child { text-align: right; padding-right: 16px; width: 145px; }
+.list td button { padding-inline: 5px; }
+.list code { color: #45678f; font-size: 13px; }
+.model { display: block; margin-top: 4px; font-size: 13px; }
+.subject, .secret { padding: 12px; border-radius: 8px; background: #f4f7fc; overflow-wrap: anywhere; }
+.secret { display: block; margin: 16px 0; user-select: all; }
+.end { margin-top: 20px; justify-content: flex-end; }
+.range { grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto; gap: 6px; }
+.trend td { padding-block: 8px; font-variant-numeric: tabular-nums; }
+.trend tr > :not(:first-child) { text-align: right; }
+@media (max-width: 960px) {
+  .list, .list tbody { display: block; }
+  .list thead { display: none; }
+  .list tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; border-block: 1px solid #edf1f6; gap: 10px; padding: 14px; }
+  .list tr > td, .list tr > :first-child, .list tr > :last-child { border: none; width: auto; padding: 0; }
+  .list td:first-child { grid-column: 1 / -1; }
+  .list td:nth-child(3) { text-align: right; }
+  .list td:last-child { grid-column: 1 / -1; text-align: left; }
+  .times { grid-column: 1 / -1; }
+}
+@media (max-width: 720px) {
+  .heading h1 { font-size: 22px; }
+  .toolbar, .footer { padding: 14px; gap: 8px; }
+  .toolbar, .range { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .toolbar > :nth-child(-n+2) { grid-column: 1 / -1; }
+}

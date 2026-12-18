@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api import admin, auth, chat, health, models, topups
+from app.api.admin import reads, writes
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
 from app.core.auth import Authenticator
@@ -130,6 +131,8 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
+    app.include_router(reads.router)
+    app.include_router(writes.router)
     app.include_router(chat.router)
     app.include_router(models.router)
 

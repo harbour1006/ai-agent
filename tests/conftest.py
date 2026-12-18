@@ -82,6 +82,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Children first, so DELETE works on SQLite without cascades.
 ALL_TABLES = (
+    "admin_idempotency_records",
     "user_invitations",
     "user_sessions",
     "users",

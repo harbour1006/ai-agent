@@ -155,12 +155,15 @@ def test_upgrade_preserves_business_data(db: Db, monkeypatch):
         balance = db.balance(issued.customer_id)
         ledger = [entry.id for entry in db.ledger(issued.customer_id)]
     finally:
-        command.upgrade(config, "0006")
+        command.upgrade(config, "head")
     assert db.balance(issued.customer_id) == balance
     assert [entry.id for entry in db.ledger(issued.customer_id)] == ledger
     db.revoke(issued.key_id)
     password = secrets.token_urlsafe()
     monkeypatch.setattr(getpass, "getpass", lambda _: password)
     assert asyncio.run(main_async(_bootstrap(), db.url)) == 0
-    with pytest.raises(RuntimeError, match="non-empty identity"):
-        command.downgrade(config, "0005")
+    try:
+        with pytest.raises(RuntimeError, match="non-empty identity"):
+            command.downgrade(config, "0005")
+    finally:
+        command.upgrade(config, "head")

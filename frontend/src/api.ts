@@ -27,13 +27,14 @@ export class ApiError extends Error {
 export const expiredEvent = 'session:expired'
 const publicPaths = ['/api/auth/login', '/api/auth/activate', '/api/auth/reset-password']
 
-export async function api<T>(path: string, body?: unknown): Promise<T> {
+export async function api<T>(path: string, body?: unknown, write?: {method?: 'POST'|'PATCH', idempotencyKey?: string}): Promise<T> {
   const options: RequestInit = { credentials: 'same-origin', cache: 'no-store', redirect: 'error' }
   if (body !== undefined) {
     const { csrf_token } = await api<{ csrf_token: string }>('/api/auth/csrf')
     if (!csrf_token) throw new ApiError(403, 'csrf_missing')
-    options.method = 'POST'
+    options.method = write?.method ?? 'POST'
     options.headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }
+    if (write?.idempotencyKey) options.headers['Idempotency-Key'] = write.idempotencyKey
     options.body = JSON.stringify(body)
   }
   const response = await fetch(path, options)

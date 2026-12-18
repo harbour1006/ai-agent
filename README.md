@@ -1,4 +1,4 @@
-# 河北OPC Token平台（阶段 8A：身份认证与工作区）
+# 河北OPC Token平台（阶段 8B：运营首页、客户与 API Key 管理）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
@@ -378,3 +378,29 @@ npx --yes pnpm@10.15.1 dev
 2. 管理员核实身份后可签发 30 分钟重置链接，签发时旧登录即失效，过期或撤销后需要重新签发。停用单个网页用户不影响模型 Key；重新启用须重新邀请或重置。停用整个客户会撤销其会话与链接，重新启用不恢复旧会话。
 3. 唯一有效超级管理员忘记口令时，仅服务器授权人员可在相同数据库配置下执行 `uv run python scripts/gwctl.py user recover-admin --username admin --operator local`，再次输入目标用户名并隐藏输入两次新密码。操作会撤销旧会话与链接。使用 `uv run python scripts/gwctl.py audit list` 查询审计。
 4. 前端检查：在 frontend 下依次执行 `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`。首次 `pnpm exec playwright install chromium`，或设置 `CHROMIUM_PATH` 为兼容的本机浏览器路径，再运行 `pnpm test:e2e`。没有全局 pnpm 时用 `npx --yes pnpm@10.15.1` 替代。端到端测试自行使用临时库和 15173/18088 端口，勿共享测试运行输出。设置 `PREVIEW_DIR=../var/preview` 可生成演示账号页面截图。
+
+## 阶段 8B：运营首页与客户开户
+
+升级前备份目标库，核对 `DATABASE_URL`，再执行 `uv run alembic upgrade head`（0007）。迁移新增管理操作幂等表，有记录时拒绝直接降级。前端在 `frontend/` 执行 `npx --yes pnpm@10.15.1 install --frozen-lockfile`，再执行 `npx --yes pnpm@10.15.1 dev`。
+
+**本地验收**：8A 的 `MODELS=[]` 仅适合体验登录，无法选模型。沿用 8A 独立 SQLite 体验库和 WEB_ORIGIN，在项目根目录的新终端中启动假上游与网关：
+
+```bash
+mkdir -p var/portal
+export DATABASE_URL="sqlite+aiosqlite:///$PWD/var/portal/portal.sqlite3"
+export SETTLEMENT_JOURNAL_PATH="$PWD/var/portal/settlement_journal.jsonl"
+export WEB_ORIGIN=http://localhost:5173 MOCK_PAYMENT_ENABLED=false ALERT_WEBHOOK_URL=''
+export UPSTREAM_API_KEY="$(openssl rand -hex 32)" UPSTREAM_API_KEYS='{}' MODELS_FILE=config/models.demo.yaml
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+unset MODELS
+uv run alembic upgrade head
+# 空库先按 8A 步骤初始化首位管理员。确保端口空闲。
+uv run python -c 'import uvicorn; from tests.fake_upstream.app import FakeUpstreamState,create_fake_upstream; uvicorn.run(create_fake_upstream(FakeUpstreamState()),host="127.0.0.1",port=18081)' & FAKE=$!
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log
+# 结束网关后执行 kill "$FAKE"，关闭本终端。
+```
+
+- 登录 `/admin`。运营及超级管理员在 `/admin/customers` 开户，允许同名，务必核对 UUID。开户仅创建零余额账户，详情页分别发邀请或签发 Key。财务只读客户和用量、无 Key 权限。客户角色不能进入管理区。
+- 在 `/admin/api-keys` 管理白名单、RPM 和并发。仅超级管理员可新增 `*`。默认为 60 RPM、并发 5；单 Key 限制不改变上游闸门。明文仅首次提供，响应丢失时核对列表，必要时吊销重签。不得把凭据放进搜索框、截图或工单。停用整个客户会撤销关联会话与邀请；重启用不会复活已吊销 Key。
+- 验证消费请在另一个项目根目录终端明确指向同一演示库：`DATABASE_URL="sqlite+aiosqlite:///$PWD/var/portal/portal.sqlite3" uv run python scripts/gwctl.py balance credit --customer <客户UUID> --amount 10 --reason demo --operator local`。本机示例配置仅回放非流式抓包 E，不能用于真实业务。完整双模型、流式、权限及扣费验证用独立测试环境。
+- 首页按北京时间自然日，最长 90 天；完成率分母是已记录请求数，不含记录前拒绝的调用。缓存和思考不重复累加。净消费按实际模型扣费减消费冲正的入账日统计；当前余额、客户和 Key 存量不随日期改变。页面不轮询。

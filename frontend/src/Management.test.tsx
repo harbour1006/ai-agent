@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { api, type User } from './api'
 import Management from './Management'
+import { MemoryRouter } from 'react-router-dom'
 
 vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), api: vi.fn() }))
 const request = vi.mocked(api)
@@ -13,13 +14,15 @@ const actor: User = {
   customer_id: null, customer_name: null, status: 'active', permissions: ['manage_users'], last_login_at: null,
 }
 const target = { ...actor, id: 'other', username: 'other', display_name: '成员', role: 'customer' }
-function show(view: 'users' | 'invitations', role: User['role'] = actor.role) {
+function show(view: 'users' | 'invitations', role: User['role'] = actor.role, route = '/') {
   if (!window.matchMedia) vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {} }))
   const getStyle = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation(element => getStyle(element))
   const client = new QueryClient()
   render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}>
-    <QueryClientProvider client={client}><Management view={view} user={{ ...actor, role }} /></QueryClientProvider>
+    <MemoryRouter initialEntries={[route]}><QueryClientProvider client={client}>
+      <Management view={view} user={{ ...actor, role }} />
+    </QueryClientProvider></MemoryRouter>
   </ConfigProvider>)
   return client
 }
@@ -74,6 +77,31 @@ it('renders Beijing time and revokes only pending invitations after confirmation
   expect(request).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByText('确认撤销'))
   await waitFor(() => expect(request).toHaveBeenCalledWith('/api/admin/invitations/pending/revoke', {}))
+})
+
+it('locks the exact customer on a preselected invitation and preserves it across errors', async () => {
+  const id = crypto.randomUUID()
+  let tries = 0
+  request.mockImplementation(async (path, body) => {
+    if (body) {
+      if (!tries++) throw new Error()
+      return { link: crypto.randomUUID() }
+    }
+    if (path.includes('customer-options')) return { items: [{ id: 'another', name: '同名' }, { id, name: '同名' }], total: 2 }
+    return { items: [], total: 0 }
+  })
+  show('users', 'super_admin', `/admin/users?invite=${id}`)
+  expect(await screen.findByText(id)).toBeInTheDocument()
+  expect(screen.getByLabelText('角色')).toBeDisabled()
+  for (const [label, value] of [['用户名', 'member'], ['邮箱', 'member@example.org'], ['显示名', '新成员']]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } })
+  }
+  fireEvent.click(screen.getByText('生成邀请链接'))
+  await screen.findByText(/未能确认操作结果/)
+  fireEvent.click(screen.getByText('生成邀请链接'))
+  await screen.findByLabelText('一次性链接')
+  expect(tries).toBe(2)
+  expect(request).toHaveBeenCalledWith('/api/admin/invitations', expect.objectContaining({ role: 'customer', customer_id: id }))
 })
 
 it('binds an operator invitation to an existing customer', async () => {

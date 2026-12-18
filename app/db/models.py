@@ -89,6 +89,17 @@ class User(Base):
     )
 
 
+class AdminIdempotencyRecord(Base):
+    __tablename__ = "admin_idempotency_records"
+
+    actor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    action: Mapped[str] = mapped_column(String(32), primary_key=True)
+    idempotency_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload_digest: Mapped[str] = mapped_column(String(64))
+    resource_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 
