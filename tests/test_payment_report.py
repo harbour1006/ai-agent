@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from sqlalchemy import select
 
 from app.core.payment_report import PaymentReport
-from app.db.models import Base, LedgerEntry, MockPaymentTransaction, TopupOrder
+from app.db.models import AuditEvent, Base, LedgerEntry, MockPaymentTransaction, TopupOrder
 from app.db.repo import Repository
 from app.db.session import create_engine, create_session_factory
 from scripts import gwctl
@@ -168,7 +168,9 @@ async def test_refuse_invalid_interval_and_disabled_commands(sessions):
     gwctl.Settings().mock_payment_enabled = False
     assert await gwctl.main_async(COMMAND) == 2
     assert (
-        await gwctl.main_async(["topup", "create", "--customer", str(uuid4()), "--amount", "10"])
+        await gwctl.main_async(
+            ["topup", "create", "--operator", "alice", "--customer", str(uuid4()), "--amount", "10"]
+        )
         == 2
     )
 
@@ -191,11 +193,22 @@ async def test_paid_order_reconciles_with_balance(sessions, capsys):
 
 async def test_cli_creates_only_pending_order(sessions, capsys):
     customer = await Repository(sessions).create_customer("demo")
-    command = ["topup", "create", "--customer", str(customer.id), "--amount"]
+    command = ["topup", "create", "--operator", "alice", "--customer", str(customer.id), "--amount"]
     assert await gwctl.main_async([*command, "10.001"]) == 2
     assert await gwctl.main_async([*command, "10.00"]) == 0
     async with sessions() as session:
         order = (await session.scalars(select(TopupOrder))).one()
+        audit = (await session.scalars(select(AuditEvent))).one()
+        assert (audit.operator, audit.action, audit.object_id) == (
+            "alice",
+            "topup.create",
+            str(order.id),
+        )
+        assert audit.details == {
+            "amount_micro": 10_000_000,
+            "customer_id": str(customer.id),
+            "channel": "mock",
+        }
         assert order.key_id is None and order.customer_id == customer.id
         assert order.amount_micro == 10_000_000 and order.status == "pending"
         assert await session.scalar(select(LedgerEntry)) is None

@@ -10,6 +10,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.audit import record_audit
 from app.core.keys import generate_key
 from app.db.models import (
     CUSTOMER_ACTIVE,
@@ -154,7 +155,7 @@ class Repository:
 
     # --- management (gwctl) -----------------------------------------------------------------
 
-    async def create_customer(self, name: str) -> Customer:
+    async def create_customer(self, name: str, *, operator: str | None = None) -> Customer:
         async with self._sessions.begin() as session:
             now = utcnow()
             customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=now)
@@ -165,6 +166,8 @@ class Repository:
                     customer_id=customer.id, balance_micro=0, reserved_micro=0, updated_at=now
                 )
             )
+            if operator is not None:
+                record_audit(session, operator, "customer.create", "customer", customer.id)
         return customer
 
     async def list_customers(self) -> Sequence[Customer]:
@@ -172,7 +175,9 @@ class Repository:
             stmt = select(Customer).order_by(Customer.created_at)
             return (await session.execute(stmt)).scalars().all()
 
-    async def set_customer_status(self, customer_id: uuid.UUID, enabled: bool) -> None:
+    async def set_customer_status(
+        self, customer_id: uuid.UUID, enabled: bool, *, operator: str | None = None
+    ) -> None:
         status = CUSTOMER_ACTIVE if enabled else CUSTOMER_DISABLED
         async with self._sessions.begin() as session:
             result = await session.execute(
@@ -180,6 +185,9 @@ class Repository:
             )
             if result.rowcount == 0:
                 raise NotFoundError(f"customer {customer_id} not found")
+            if operator is not None:
+                action = "customer.enable" if enabled else "customer.disable"
+                record_audit(session, operator, action, "customer", customer_id)
 
     async def issue_key(
         self,
@@ -188,6 +196,8 @@ class Repository:
         allowed_models: list[str],
         rpm_limit: int,
         concurrency_limit: int,
+        *,
+        operator: str | None = None,
     ) -> tuple[ApiKey, str]:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
         new = generate_key()
@@ -207,6 +217,21 @@ class Repository:
                 created_at=utcnow(),
             )
             session.add(key)
+            if operator is not None:
+                await session.flush()
+                record_audit(
+                    session,
+                    operator,
+                    "key.issue",
+                    "key",
+                    key.id,
+                    {
+                        "customer_id": str(customer_id),
+                        "rpm_limit": rpm_limit,
+                        "concurrency_limit": concurrency_limit,
+                        "model_count": len(allowed_models),
+                    },
+                )
         return key, new.plaintext
 
     async def list_keys(self, customer_id: uuid.UUID | None = None) -> Sequence[ApiKey]:
@@ -216,7 +241,7 @@ class Repository:
         async with self._sessions() as session:
             return (await session.execute(stmt)).scalars().all()
 
-    async def revoke_key(self, key_id: uuid.UUID) -> None:
+    async def revoke_key(self, key_id: uuid.UUID, *, operator: str | None = None) -> None:
         async with self._sessions.begin() as session:
             key = await session.get(ApiKey, key_id)
             if key is None:
@@ -224,6 +249,8 @@ class Repository:
             if key.status != KEY_REVOKED:
                 key.status = KEY_REVOKED
                 key.revoked_at = utcnow()
+            if operator is not None:
+                record_audit(session, operator, "key.revoke", "key", key_id)
 
     async def update_key(
         self,
@@ -232,17 +259,24 @@ class Repository:
         rpm_limit: int | None = None,
         concurrency_limit: int | None = None,
         allowed_models: list[str] | None = None,
+        operator: str | None = None,
     ) -> ApiKey:
         async with self._sessions.begin() as session:
             key = await session.get(ApiKey, key_id)
             if key is None:
                 raise NotFoundError(f"key {key_id} not found")
+            changes = {}
             if rpm_limit is not None:
+                changes["rpm_limit"] = rpm_limit
                 key.rpm_limit = rpm_limit
             if concurrency_limit is not None:
+                changes["concurrency_limit"] = concurrency_limit
                 key.concurrency_limit = concurrency_limit
             if allowed_models is not None:
+                changes["model_count"] = len(allowed_models)
                 key.allowed_models = list(allowed_models)
+            if operator is not None:
+                record_audit(session, operator, "key.update", "key", key_id, changes)
         return key
 
     # --- usage records (stage 3) ----------------------------------------------------------
@@ -452,6 +486,15 @@ class BalanceRepository:
                 created_at=utcnow(),
             )
             session.add(entry)
+            await session.flush()
+            record_audit(
+                session,
+                operator,
+                f"balance.{entry_type}",
+                "ledger_entry",
+                entry.id,
+                {"customer_id": str(customer_id), "amount_micro": amount_micro},
+            )
         return entry
 
     async def reverse(self, entry_id: uuid.UUID, reason: str, operator: str) -> LedgerEntry:
@@ -478,6 +521,19 @@ class BalanceRepository:
                     created_at=utcnow(),
                 )
                 session.add(entry)
+                await session.flush()
+                record_audit(
+                    session,
+                    operator,
+                    "ledger.reverse",
+                    "ledger_entry",
+                    entry.id,
+                    {
+                        "customer_id": str(original.customer_id),
+                        "amount_micro": entry.amount_micro,
+                        "reverses_entry_id": str(original.id),
+                    },
+                )
         except IntegrityError as exc:
             raise LedgerError(f"ledger entry {entry_id} has already been reversed") from exc
         return entry

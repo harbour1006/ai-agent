@@ -72,6 +72,10 @@ class Alerter:
                 extra={"fields": {"tag": tag, "exc_type": type(exc).__name__}},
             )
 
+    async def drain(self) -> None:
+        """Short-lived CLI processes must await delivery before closing the client."""
+        await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+
     async def aclose(self) -> None:
         for task in list(self._tasks):
             task.cancel()

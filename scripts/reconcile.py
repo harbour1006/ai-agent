@@ -31,117 +31,26 @@ import json
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import DatabaseSettings  # noqa: E402
+from app.core.upstream_detail import (  # noqa: E402, F401
+    BEIJING,
+    InputError,
+    UpstreamDetail,
+    detail_items,
+    load_details,
+    parse_time,
+)
 from app.db.models import USAGE_ESTIMATED, UsageRecord  # noqa: E402
 from app.db.repo import Repository  # noqa: E402
 from app.db.session import create_engine, create_session_factory  # noqa: E402
 from scripts.gwctl import beijing_day_range  # noqa: E402
 
-BEIJING = ZoneInfo("Asia/Shanghai")
 WINDOW_PADDING = timedelta(minutes=10)
-
-
-class InputError(ValueError):
-    pass
-
-
-@dataclass(frozen=True)
-class UpstreamDetail:
-    request_id: str
-    prompt_tokens: int
-    completion_tokens: int
-    think_tokens: int
-    cached_tokens: int  # implicitlyCacheTokens + explicitCacheTokens
-    start_time: datetime | None  # UTC
-    inference_name: str | None
-    status_code: str | None
-
-
-def _int(value: object, name: str) -> int:
-    if value is None or value == "":
-        return 0
-    if isinstance(value, bool):
-        raise InputError(f"{name}: not a number")
-    try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
-        raise InputError(f"{name}: not a number: {value!r}") from exc
-
-
-def parse_time(value: object) -> datetime | None:
-    """Any supported time representation -> aware UTC datetime."""
-    if value is None or value == "":
-        return None
-    if isinstance(value, int | float) and not isinstance(value, bool):
-        seconds = value / 1000 if value > 1e11 else value
-        return datetime.fromtimestamp(seconds, UTC)
-    if isinstance(value, str):
-        text = value.strip()
-        if text.isdigit():
-            return parse_time(int(text))
-        try:
-            parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-        except ValueError as exc:
-            raise InputError(f"unsupported time: {value!r}") from exc
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=BEIJING)  # upstream console times: Beijing
-        return parsed.astimezone(UTC)
-    raise InputError(f"unsupported time: {value!r}")
-
-
-def detail_items(data: object) -> list[dict]:
-    """The usage records of an export (see the module docstring for the format)."""
-    if not isinstance(data, dict) or not isinstance(data.get("body"), dict):
-        raise InputError('not a usage-detail export: expected {"state", "body": {"data", ...}}')
-    if data.get("state") != "OK":
-        raise InputError(
-            f"the export reports state={data.get('state')!r}, errorCode={data.get('errorCode')!r}"
-        )
-    items = data["body"].get("data")
-    if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
-        raise InputError("body.data must be a list of records")
-    total = data["body"].get("total")
-    if total is not None and _int(total, "body.total") != len(items):
-        raise InputError(
-            f"body.total is {total} but the file has {len(items)} records: "
-            "this is one page of a larger result, export all pages"
-        )
-    return items
-
-
-def load_details(data: object) -> list[UpstreamDetail]:
-    details = []
-    for item in detail_items(data):
-        request_id = item.get("requestId")
-        if not isinstance(request_id, str) or not request_id:
-            raise InputError(f"invalid requestId: {request_id!r}")
-        details.append(
-            UpstreamDetail(
-                request_id=request_id,
-                prompt_tokens=_int(item.get("promptTokens"), "promptTokens"),
-                completion_tokens=_int(item.get("completionTokens"), "completionTokens"),
-                think_tokens=_int(item.get("thinkTokens"), "thinkTokens"),
-                cached_tokens=_int(item.get("implicitlyCacheTokens"), "implicitlyCacheTokens")
-                + _int(item.get("explicitCacheTokens"), "explicitCacheTokens"),
-                start_time=parse_time(item.get("startTime")),
-                inference_name=item.get("inferenceName"),
-                status_code=None if item.get("statusCode") is None else str(item["statusCode"]),
-            )
-        )
-    if not details:
-        raise InputError("the export contains no usage records (body.data is empty)")
-    duplicates = sorted(
-        {d.request_id for d in details if [x.request_id for x in details].count(d.request_id) > 1}
-    )
-    if duplicates:
-        raise InputError(f"duplicate requestId in the export: {duplicates[:5]}")
-    return details
 
 
 @dataclass
@@ -255,8 +164,12 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
             raise InputError("--from and --to go together")
         else:
             start, end = detail_window(details)
-    except (InputError, ValueError, OSError) as exc:
+    except InputError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    except (ValueError, OSError, OverflowError, RecursionError):
+        print("error: invalid or unreadable input", file=sys.stderr)
         return 2
 
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]

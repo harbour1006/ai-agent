@@ -2,14 +2,14 @@
 
 Reads DATABASE_URL from the environment / .env. Examples:
 
-    uv run python scripts/gwctl.py customer create --name "Acme"
+    uv run python scripts/gwctl.py customer create --operator alice --name "Acme"
     uv run python scripts/gwctl.py customer list
-    uv run python scripts/gwctl.py customer disable <customer_id>
-    uv run python scripts/gwctl.py key issue --customer <customer_id> --name prod \\
+    uv run python scripts/gwctl.py customer disable --operator alice <customer_id>
+    uv run python scripts/gwctl.py key issue --operator alice --customer <customer_id> --name api \\
         --models deepseek-v4.1-flash [--rpm 60] [--concurrency 5]
     uv run python scripts/gwctl.py key list [--customer <customer_id>]
-    uv run python scripts/gwctl.py key update <key_id> [--rpm N] [--concurrency N] [--models a,b]
-    uv run python scripts/gwctl.py key revoke <key_id>
+    uv run python scripts/gwctl.py key update --operator alice <key_id> [--rpm N] [--models a,b]
+    uv run python scripts/gwctl.py key revoke --operator alice <key_id>
     uv run python scripts/gwctl.py usage summary --customer <customer_id> \
         --from 2026-12-01 --to 2026-12-31
 
@@ -19,7 +19,7 @@ Reads DATABASE_URL from the environment / .env. Examples:
     uv run python scripts/gwctl.py balance debit --customer <customer_id> --amount 0.5 \
         --reason "..." --operator alice
     uv run python scripts/gwctl.py balance verify
-    uv run python scripts/gwctl.py topup create --customer <customer_id> --amount 10.00
+    uv run python scripts/gwctl.py topup create --operator alice --customer <id> --amount 10.00
     uv run python scripts/gwctl.py payments reconcile --from 2026-12-01 --to 2026-12-31
     uv run python scripts/gwctl.py ledger list --customer <customer_id> [--from D --to D]
     uv run python scripts/gwctl.py ledger reverse <entry_id> --reason "..." --operator alice
@@ -32,6 +32,7 @@ The plaintext key is printed exactly once, by "key issue", and is never stored.
 
 import argparse
 import asyncio
+import json
 import sys
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
@@ -49,6 +50,7 @@ from app.config import (  # noqa: E402
     Settings,
     load_models,
 )
+from app.core.audit import list_audit, validate_operator  # noqa: E402
 from app.core.errors import GatewayError  # noqa: E402
 from app.db.repo import BalanceRepository, NotFoundError, Repository  # noqa: E402
 from app.db.session import create_engine, create_session_factory  # noqa: E402
@@ -68,30 +70,40 @@ def _positive(value: str) -> int:
     return number
 
 
+def _operator(value: str) -> str:
+    try:
+        return validate_operator(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gwctl", description="Model gateway management")
     groups = parser.add_subparsers(dest="group", required=True)
 
+    write = argparse.ArgumentParser(add_help=False)
+    write.add_argument("--operator", type=_operator, required=True, help="declared operator ID")
+
     customer = groups.add_parser("customer").add_subparsers(dest="action", required=True)
-    customer.add_parser("create").add_argument("--name", required=True)
+    customer.add_parser("create", parents=[write]).add_argument("--name", required=True)
     customer.add_parser("list")
     for action in ("disable", "enable"):
-        customer.add_parser(action).add_argument("customer_id", type=uuid.UUID)
+        customer.add_parser(action, parents=[write]).add_argument("customer_id", type=uuid.UUID)
 
     key = groups.add_parser("key").add_subparsers(dest="action", required=True)
-    issue = key.add_parser("issue")
+    issue = key.add_parser("issue", parents=[write])
     issue.add_argument("--customer", type=uuid.UUID, required=True)
     issue.add_argument("--name", required=True)
     issue.add_argument("--models", type=_models, required=True, help="comma separated, or *")
     issue.add_argument("--rpm", type=_positive, default=DEFAULT_KEY_RPM_LIMIT)
     issue.add_argument("--concurrency", type=_positive, default=DEFAULT_KEY_CONCURRENCY_LIMIT)
     key.add_parser("list").add_argument("--customer", type=uuid.UUID)
-    update = key.add_parser("update")
+    update = key.add_parser("update", parents=[write])
     update.add_argument("key_id", type=uuid.UUID)
     update.add_argument("--rpm", type=_positive)
     update.add_argument("--concurrency", type=_positive)
     update.add_argument("--models", type=_models)
-    key.add_parser("revoke").add_argument("key_id", type=uuid.UUID)
+    key.add_parser("revoke", parents=[write]).add_argument("key_id", type=uuid.UUID)
 
     usage = groups.add_parser("usage").add_subparsers(dest="action", required=True)
     summary = usage.add_parser("summary")
@@ -100,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     summary.add_argument("--to", dest="date_to", type=date.fromisoformat, required=True)
 
     topup = groups.add_parser("topup").add_subparsers(dest="action", required=True)
-    create = topup.add_parser("create")
+    create = topup.add_parser("create", parents=[write])
     create.add_argument("--customer", type=uuid.UUID, required=True)
     create.add_argument(
         "--amount", required=True, help="yuan, 1.00 to 50000.00, at most 2 decimals"
@@ -114,11 +126,10 @@ def build_parser() -> argparse.ArgumentParser:
     balance = groups.add_parser("balance").add_subparsers(dest="action", required=True)
     balance.add_parser("show").add_argument("--customer", type=uuid.UUID, required=True)
     for action in ("credit", "debit"):
-        adjust = balance.add_parser(action)
+        adjust = balance.add_parser(action, parents=[write])
         adjust.add_argument("--customer", type=uuid.UUID, required=True)
         adjust.add_argument("--amount", type=yuan_to_micro, required=True, help="yuan, > 0")
         adjust.add_argument("--reason", type=_text, required=True)
-        adjust.add_argument("--operator", type=_text, required=True)
     balance.add_parser("verify")
 
     ledger = groups.add_parser("ledger").add_subparsers(dest="action", required=True)
@@ -126,10 +137,21 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument("--customer", type=uuid.UUID, required=True)
     listing.add_argument("--from", dest="date_from", type=date.fromisoformat)
     listing.add_argument("--to", dest="date_to", type=date.fromisoformat)
-    reverse = ledger.add_parser("reverse")
+    reverse = ledger.add_parser("reverse", parents=[write])
     reverse.add_argument("entry_id", type=uuid.UUID)
     reverse.add_argument("--reason", type=_text, required=True)
-    reverse.add_argument("--operator", type=_text, required=True)
+
+    audit = groups.add_parser("audit").add_subparsers(dest="action", required=True)
+    events = audit.add_parser("list")
+    events.add_argument("--from", dest="date_from", type=date.fromisoformat)
+    events.add_argument("--to", dest="date_to", type=date.fromisoformat)
+    events.add_argument("--operator", type=_operator)
+    events.add_argument("--object-type", type=_text)
+    events.add_argument("--object-id", type=_text)
+
+    from scripts.operations import register_operations
+
+    register_operations(groups)
     return parser
 
 
@@ -240,18 +262,25 @@ async def run_balance(args: argparse.Namespace, balances: BalanceRepository) -> 
 async def run(args: argparse.Namespace, repo: Repository) -> int:
     match (args.group, args.action):
         case ("customer", "create"):
-            customer = await repo.create_customer(args.name)
+            customer = await repo.create_customer(args.name, operator=args.operator)
             print(f"customer created: {customer.id}  name={customer.name}")
         case ("customer", "list"):
             for c in await repo.list_customers():
                 print(f"{c.id}  {c.status:<8} name={c.name}  created={c.created_at}")
         case ("customer", "disable" | "enable"):
-            await repo.set_customer_status(args.customer_id, enabled=args.action == "enable")
+            await repo.set_customer_status(
+                args.customer_id, enabled=args.action == "enable", operator=args.operator
+            )
             print(f"customer {args.customer_id} {args.action}d")
         case ("key", "issue"):
             _warn_unknown_models(args.models)
             key, plaintext = await repo.issue_key(
-                args.customer, args.name, args.models, args.rpm, args.concurrency
+                args.customer,
+                args.name,
+                args.models,
+                args.rpm,
+                args.concurrency,
+                operator=args.operator,
             )
             print(_key_line(key))
             print("\nAPI key (shown only once, store it now):")
@@ -266,10 +295,11 @@ async def run(args: argparse.Namespace, repo: Repository) -> int:
                 rpm_limit=args.rpm,
                 concurrency_limit=args.concurrency,
                 allowed_models=args.models,
+                operator=args.operator,
             )
             print(_key_line(key))
         case ("key", "revoke"):
-            await repo.revoke_key(args.key_id)
+            await repo.revoke_key(args.key_id, operator=args.operator)
             print(f"key {args.key_id} revoked")
         case ("usage", "summary"):
             start, end = beijing_day_range(args.date_from, args.date_to)
@@ -304,10 +334,11 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
     try:
         if args.group == "topup":
             from app.api.topups import payment_url
-
             from app.core.payments import Payments
 
-            order = await Payments(sessions, settings).create(args.customer, None, args.amount)
+            order = await Payments(sessions, settings).create(
+                args.customer, None, args.amount, operator=args.operator
+            )
             print(f"order_id={order.id}")
             print(f"payment_url={payment_url(settings, order)}")
             return 0
@@ -342,13 +373,62 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     if args.group in ("topup", "payments"):
         return await run_payments(args, database_url)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
+    if args.group in ("reconcile", "report", "upstream"):
+        from scripts.operations import run_operation
+
+        return await run_operation(args, url)
     engine = create_engine(url)
     sessions = create_session_factory(engine)
     try:
+        if args.group == "audit":
+            if args.date_from and args.date_to and args.date_from > args.date_to:
+                raise ValueError("--to is before --from")
+            start = (
+                datetime.combine(args.date_from, time.min, BEIJING).astimezone(UTC)
+                if args.date_from
+                else None
+            )
+            end = (
+                datetime.combine(args.date_to + timedelta(days=1), time.min, BEIJING).astimezone(
+                    UTC
+                )
+                if args.date_to
+                else None
+            )
+            async with sessions() as session:
+                events = await list_audit(
+                    session,
+                    start=start,
+                    end=end,
+                    operator=args.operator,
+                    object_type=args.object_type,
+                    object_id=args.object_id,
+                )
+            for event in events:
+                # SQLite strips tzinfo from UTC timestamps.
+                timestamp = event.created_at
+                if timestamp.tzinfo is None:
+                    timestamp = timestamp.replace(tzinfo=UTC)
+                print(
+                    json.dumps(
+                        {
+                            "id": str(event.id),
+                            "created_at": timestamp.astimezone(BEIJING).isoformat(),
+                            "operator": event.operator,
+                            "action": event.action,
+                            "object_type": event.object_type,
+                            "object_id": event.object_id,
+                            "result": event.result,
+                            "details": event.details,
+                        },
+                        ensure_ascii=False,
+                    )
+                )
+            return 0
         if args.group in ("balance", "ledger"):
             return await run_balance(args, BalanceRepository(sessions))
         return await run(args, Repository(sessions))
-    except (NotFoundError, ValueError) as exc:
+    except (NotFoundError, ValueError, OverflowError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     finally:

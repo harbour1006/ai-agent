@@ -71,6 +71,8 @@ def test_last_used_at_is_throttled(gateway_factory, db: Db) -> None:
 
 def _gwctl(capsys: pytest.CaptureFixture[str], db: Db, *argv: str) -> tuple[int, str]:
     """Returns (exit code, stdout + stderr). stdout comes first; the plaintext key is its end."""
+    if argv[0] in ("customer", "key") and argv[1] != "list":
+        argv = (*argv, "--operator", "alice")
     code = asyncio.run(main_async(list(argv), database_url=db.url))
     out = capsys.readouterr()
     return code, out.out + "\n--stderr--\n" + out.err

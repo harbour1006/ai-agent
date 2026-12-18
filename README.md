@@ -1,6 +1,6 @@
-# 模型网关（阶段 5：模拟充值与订单）
+# 模型网关（阶段 7：对账与审计）
 
-OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md`，上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
+OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。
 
@@ -62,14 +62,14 @@ uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-server-header
 没有 HTTP 管理接口，全部通过命令行（读取 `DATABASE_URL`）：
 
 ```bash
-uv run python scripts/gwctl.py customer create --name "Acme"
+uv run python scripts/gwctl.py customer create --operator alice --name "Acme"
 uv run python scripts/gwctl.py customer list
-uv run python scripts/gwctl.py key issue --customer <customer_id> --name prod \
+uv run python scripts/gwctl.py key issue --operator alice --customer <customer_id> --name prod \
     --models deepseek-v4.1-flash --rpm 60 --concurrency 5      # 明文 Key 只打印这一次
 uv run python scripts/gwctl.py key list [--customer <customer_id>]
-uv run python scripts/gwctl.py key update <key_id> --rpm 120 --models deepseek-v4.1-flash
-uv run python scripts/gwctl.py key revoke <key_id>             # 立即生效
-uv run python scripts/gwctl.py customer disable <customer_id>   # 该客户所有 Key 立即失效
+uv run python scripts/gwctl.py key update --operator alice <key_id> --rpm 120 --models deepseek-v4.1-flash
+uv run python scripts/gwctl.py key revoke --operator alice <key_id>             # 立即生效
+uv run python scripts/gwctl.py customer disable --operator alice <customer_id>   # 该客户所有 Key 立即失效
 ```
 
 - Key 格式为 `gw-` + 32 位 URL 安全随机串。数据库只存 SHA-256 哈希、前 8 位和后 4 位。
@@ -266,8 +266,8 @@ uv run alembic upgrade head
 uv run python -c 'import uvicorn; from tests.fake_upstream.app import FakeUpstreamState,create_fake_upstream; uvicorn.run(create_fake_upstream(FakeUpstreamState()),host="127.0.0.1",port=18081)' & FAKE=$!
 uv run uvicorn app.main:app --host 127.0.0.1 --port 18090 --no-proxy-headers & GW=$!
 gwctl() { uv run python scripts/gwctl.py "$@"; }
-CID=$(gwctl customer create --name demo | awk '{print $3}')
-KEY=$(gwctl key issue --customer "$CID" --models '*' --name demo | tail -1)
+CID=$(gwctl customer create --operator alice --name demo | awk '{print $3}')
+KEY=$(gwctl key issue --operator alice --customer "$CID" --models '*' --name demo | tail -1)
 api() { curl -sS --noproxy '*' -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' "$MOCK_BASE_URL$1" "${@:2}"; echo; }
 chat() { api /v1/chat/completions -d '{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"hi"}]}'; }
 api /v1/balance
@@ -275,7 +275,7 @@ chat  # 充值前 402
 api /v1/topups -H 'Idempotency-Key: demo-1' -d '{"amount":"10.00"}'
 ```
 
-复制最后一条返回的 `payment_url`（含 `#` 后的凭证，不要分享），用本机浏览器打开，点“模拟支付成功”。刷新页面不重复入账。也可另下单 `gwctl topup create --customer "$CID" --amount 10.00`。取消支付不加钱。订单有效期 30 分钟；重设签名密钥会让已有链接失效。支付成功但回调失败时页面显示等待入账，后台每分钟查单，订单创建超过一分钟后才参与。
+复制最后一条返回的 `payment_url`（含 `#` 后的凭证，不要分享），用本机浏览器打开，点“模拟支付成功”。刷新页面不重复入账。也可另下单 `gwctl topup create --operator alice --customer "$CID" --amount 10.00`。取消支付不加钱。订单有效期 30 分钟；重设签名密钥会让已有链接失效。支付成功但回调失败时页面显示等待入账，后台每分钟查单，订单创建超过一分钟后才参与。
 
 ```bash
 api /v1/balance  # 10.000000
@@ -293,3 +293,54 @@ kill "$GW" "$FAKE"; wait; unset KEY MOCK_PAYMENT_SECRET UPSTREAM_API_KEY
 - `POST /v1/topups` 只接受 1–50000 元的十进制字符串，最多两位小数。同客户同 `Idempotency-Key` 同金额返回原单，金额不同返回 409。`GET /v1/topups/{order_id}` 与 `GET /v1/balance` 只查询当前客户。以上路由仅模拟开关开启时注册。
 - `gwctl payments reconcile` 按北京时间付款日核对模拟交易、已付订单及充值账本。单列冲正，不修改余额。退出码 0 一致、1 有差异、2 参数错误。不要与模型用量对账 `scripts/reconcile.py` 混用。
 - 单实例结算恢复：业务默认 `var/settlement_journal.jsonl`，每个库必须使用单独持久目录。备份时与数据库一起保留。仅在扣费结算失败后追加恢复记录并刷盘，启动时先重放再回收冻结。重试耗尽仍保护待重放冻结；`settlement_journal_failed` 表示需要人工核查。读取失败或检测到损坏会暂停全局冻结回收，需先备份、核对账本与日志、修复后重启。不能直接删除文件或盲目人工补扣。首次落盘前退出、存储丢失及多实例不在保障范围内。
+
+## 阶段 7：离线日账、毛利、上游余额和审计
+
+**升级前**：备份目标库，用 `uv run alembic upgrade head` 升级至 `0005`。同步更新已有的自动化脚本：客户创建/启停、Key 签发/修改/吊销、模拟订单创建、调账/冲正、对账运行与复核、上游余额快照都要提供 `--operator`。只填非敏感人员或任务标识，不是登录鉴权。对账查询输出仅限授权运营人员查看。
+
+### 1. 准备文件
+
+不联网拉取。由运营人员在 API Explorer 导出与当前库、账户和时间范围一致的完整明细（北京时间 00:00 至次日 00:00，结束不含）。外层查询 ID 不参与匹配，使用 `body.data[].requestId`。把各页原始 JSON 放到 `RECONCILIATION_INBOX`（默认 `var/reconciliation/inbox`）下的 `YYYY-MM-DD/`，先放齐所有页，最后原子发布 `manifest.json`，例如：
+
+```json
+{"date":"2026-12-17","scope":"all","complete":true,"total":102,"pages":["page-001.json","page-002.json"]}
+```
+
+每页 `body.total` 均应是全查询总数。只有一页也要清单；空日提供一页 `state=OK`、`body.data=[]`、`body.total=0` 的结果并在清单填 0。清单声明的是完整范围，工具不能独立验证你是否使用了筛选条件。单笔样本不要声明为完整日账，继续用 `uv run python scripts/reconcile.py detail.json` 临时检查。文件目录仅授权给操作员与服务账号，保持在 Git 之外。更换导出时先撤下旧清单，再放新页和新清单。
+
+### 2. 执行、查询和人工复核
+
+```bash
+gwctl() { uv run python scripts/gwctl.py "$@"; }
+gwctl reconcile run --date 2026-12-17 --operator daily
+gwctl reconcile run --date 2026-12-17 --file /path/to/page-001.json --operator alice  # 单页，清单放在同目录
+gwctl reconcile show <批次ID>
+gwctl reconcile review <差异ID> --operator alice --reason 已核对导出
+gwctl audit list --from 2026-12-17 --to 2026-12-18 --operator alice
+```
+
+`run` 输出 JSON。退出 0：在当前核对范围内无差异；1：有差异或待核查项；2：输入不完整、参数或执行失败。缺文件、缺页、重复 ID 等会产生 `incomplete`，不是零差异。数据库离线时可能无法存批次，检查任务退出码与 ERROR 日志。补齐文件或迟到记录后原命令重跑；变化生成历史版本，连续相同结果复用。`show` 查看明细和最近复核记录，`audit list --object-id <差异ID>` 查全部复核。仅追加复核，不补扣、不解除冻结、不重放模型调用。
+
+`BILLING_EFFECTIVE_AT` 必须取阶段 4 实际扣费启用时间（ISO 8601 带时区）。留空时 `charge_coverage=start_unknown`，不判历史缺少扣费为漏扣。`matched_count` 为用量匹配且无疑点的笔数，不代表资金也一致；检查 `issues`、`error_count` 和 `review_count`。模型、客户、Key 汇总见 `summary`；未关联的上游用量不归给客户。注意跨日请求、直接调用上游、估算用量和上游延迟可能引起单边差异。检查完整性后再复核。`balance verify` 是运行时余额一致性，非历史余额。
+
+外部调度默认关闭。示例（Cron 主机时区必须是北京时间，替换绝对路径，在项目目录执行 `uv sync` 后使用；不指定日期即昨天）：
+
+```cron
+0 9 * * * cd /path/to/AiAgent && timeout 30m .venv/bin/python scripts/gwctl.py reconcile run --operator daily
+```
+
+监控调度器退出码（外部超时 124）；失败时查明原因后手工补跑。配置 `ALERT_WEBHOOK_URL` 后发送批次摘要，不发明细；未配置只记日志。批次提交和外部通知不是同一个事务，投递失败请直接查批次。
+
+### 3. 毛利与余额估算
+
+```bash
+gwctl report margin --from 2026-12-01 --to 2026-12-17  # 可加 --customer UUID 或 --model 模型名
+gwctl upstream snapshot --account default --amount 5000 --at 2026-12-17T09:00:00+08:00 --operator alice
+gwctl upstream estimate --account default
+```
+
+毛利按模型实际扣费减消费冲正及已知历史成本，充值不是收入。收入按入账日、成本按调用发起日，跨日数量单列。成本有缺口时检查 `cost_coverage`，净消费非正不报毛利率。快照按元录入，省略 `--at` 取当前时间；上游充值后重新录入。只用于单一可确认的上游账号，未计站外调用和实际结算折扣。无快照只报消耗；可选 `UPSTREAM_LOW_BALANCE_THRESHOLD` 单位元，执行 `estimate` 时检查，不会自动停服。要每天检查需另行调度此命令。
+
+### 4. 离线复现
+
+`ALERT_WEBHOOK_URL='' TEST_DATABASE_URL='' uv run pytest -q tests/test_daily.py tests/test_reports.py` 在独立临时库用脱敏夹具验证缺文件、制造 1 个输出 token 差异、告警、查询复核、恢复原文件后两笔匹配、账本不变，以及毛利和快照边界。无真实上游、支付或 Webhook 调用。

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Self
 
 import yaml
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_MODELS_FILE = Path(__file__).resolve().parents[1] / "config" / "models.yaml"
@@ -241,3 +241,34 @@ class Settings(DatabaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]
+
+
+class OperationsSettings(DatabaseSettings):
+    """Offline operations do not require any inference or Explorer credentials."""
+
+    billing_effective_at: AwareDatetime | None = None
+    upstream_low_balance_threshold: Decimal | None = Field(default=None, ge=0, decimal_places=6)
+    alert_webhook_url: SecretStr | None = None
+    reconciliation_inbox: Path = Path("var/reconciliation/inbox")
+    models_file: Path = DEFAULT_MODELS_FILE
+    mock_payment_enabled: bool = False
+
+    @field_validator(
+        "billing_effective_at", "upstream_low_balance_threshold", "alert_webhook_url", mode="before"
+    )
+    @classmethod
+    def empty_optional(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @property
+    def environment(self) -> str:
+        from sqlalchemy.engine import make_url
+
+        name = Path(make_url(self.database_url.get_secret_value()).database or "").name
+        if name in ("gateway_demo", "gateway_demo.sqlite3") or name.endswith(
+            ("_test", "_test.sqlite3")
+        ):
+            return "demo"
+        if self.mock_payment_enabled:
+            raise ValueError("expected demo database")
+        return "business"

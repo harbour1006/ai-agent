@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.core.alerts import Alerter
+from app.core.audit import record_audit
 from app.core.errors import GatewayError
 from app.db.models import (
     LEDGER_TOPUP,
@@ -156,6 +157,8 @@ class Payments:
         key_id: UUID | None,
         amount: str,
         idempotency_key: str | None = None,
+        *,
+        operator: str | None = None,
     ) -> TopupOrder:
         micro = _amount_micro(amount)
         digest = None
@@ -197,6 +200,15 @@ class Payments:
             session.add(order)
             await session.flush()
             self.channel.create(session, order)
+            if operator is not None:
+                record_audit(
+                    session,
+                    operator,
+                    "topup.create",
+                    "topup_order",
+                    order.id,
+                    {"customer_id": str(customer_id), "amount_micro": micro, "channel": "mock"},
+                )
             return order
 
     async def get(self, order_id: UUID, customer_id: UUID | None = None) -> TopupOrder:

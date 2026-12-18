@@ -281,3 +281,88 @@ class BalanceHold(Base):
     status: Mapped[str] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ReconciliationRun(Base):
+    __tablename__ = "reconciliation_runs"
+    __table_args__ = (
+        CheckConstraint("period_start < period_end", name="ck_reconciliation_runs_period"),
+        Index("ux_reconciliation_runs_fingerprint", "fingerprint", unique=True),
+        Index(
+            "ix_reconciliation_runs_period",
+            "environment",
+            "period_start",
+            "period_end",
+            "started_at",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    environment: Mapped[str] = mapped_column(String)
+    source_scope: Mapped[str] = mapped_column(String)
+    period_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    period_end: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_digest: Mapped[str] = mapped_column(String)
+    rules_version: Mapped[str] = mapped_column(String)
+    fingerprint: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String)
+    summary: Mapped[dict[str, object]] = mapped_column(JSON)
+    previous_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("reconciliation_runs.id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ReconciliationFinding(Base):
+    __tablename__ = "reconciliation_findings"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('error', 'review')", name="ck_reconciliation_findings_severity"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("reconciliation_runs.id"), index=True)
+    finding_type: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    request_id: Mapped[str | None] = mapped_column(String)
+    upstream_request_id: Mapped[str | None] = mapped_column(String)
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    key_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+    model: Mapped[str | None] = mapped_column(String)
+    details: Mapped[dict[str, object]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class AuditEvent(Base):
+    """Append-only; details must contain only allowlisted, redacted fields."""
+
+    __tablename__ = "audit_events"
+    __table_args__ = (
+        Index("ix_audit_events_object_created", "object_type", "object_id", "created_at"),
+        Index("ix_audit_events_operator_created", "operator", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, index=True
+    )
+    operator: Mapped[str] = mapped_column(String)
+    action: Mapped[str] = mapped_column(String)
+    object_type: Mapped[str] = mapped_column(String)
+    object_id: Mapped[str] = mapped_column(String)
+    result: Mapped[str] = mapped_column(String, default="success")
+    details: Mapped[dict[str, object]] = mapped_column(JSON, default=dict)
+
+
+class UpstreamBalanceSnapshot(Base):
+    __tablename__ = "upstream_balance_snapshots"
+    __table_args__ = (
+        Index("ix_upstream_balance_snapshots_account_observed", "account", "observed_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    account: Mapped[str] = mapped_column(String)
+    balance_micro: Mapped[int] = mapped_column(BigInteger)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    operator: Mapped[str] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
