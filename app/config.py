@@ -164,6 +164,23 @@ class Settings(DatabaseSettings):
 
     settlement_journal_path: Path = Path("var/settlement_journal.jsonl")
     app_env: str = ""
+    web_origin: str = "https://localhost"
+
+    @field_validator("web_origin")
+    @classmethod
+    def valid_web_origin(cls, value: str) -> str:
+        import re
+        from urllib.parse import urlsplit
+
+        if (
+            not re.fullmatch(
+                r"(?:https://[a-z0-9.-]+|http://(?:localhost|127[.]0[.]0[.]1))(?::[0-9]+)?", value
+            )
+            or urlsplit(value).port == 0
+        ):
+            raise ValueError("WEB_ORIGIN requires HTTPS or explicit local HTTP")
+        return value
+
     mock_payment_enabled: bool = False
     mock_payment_secret: SecretStr = SecretStr("")
     mock_merchant_id: str = ""

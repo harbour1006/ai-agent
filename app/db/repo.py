@@ -31,6 +31,9 @@ from app.db.models import (
     CustomerBalance,
     LedgerEntry,
     UsageRecord,
+    User,
+    UserInvitation,
+    UserSession,
     utcnow,
 )
 
@@ -185,6 +188,23 @@ class Repository:
             )
             if result.rowcount == 0:
                 raise NotFoundError(f"customer {customer_id} not found")
+            if not enabled:
+                members = select(User.id).where(User.customer_id == customer_id)
+                now = utcnow()
+                await session.execute(
+                    update(UserSession)
+                    .where(UserSession.user_id.in_(members), UserSession.revoked_at.is_(None))
+                    .values(revoked_at=now, revoke_reason="customer_disabled")
+                )
+                await session.execute(
+                    update(UserInvitation)
+                    .where(
+                        UserInvitation.user_id.in_(members),
+                        UserInvitation.used_at.is_(None),
+                        UserInvitation.revoked_at.is_(None),
+                    )
+                    .values(revoked_at=now)
+                )
             if operator is not None:
                 action = "customer.enable" if enabled else "customer.disable"
                 record_audit(session, operator, action, "customer", customer_id)

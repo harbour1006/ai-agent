@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import chat, health, models, topups
+from app.api import admin, auth, chat, health, models, topups
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
 from app.core.auth import Authenticator
@@ -21,6 +21,7 @@ from app.core.billing import Settler
 from app.core.errors import GatewayError, error_response
 from app.core.gate import ConcurrencyGate, InMemoryConcurrencyGate, KeyConcurrencyLimiter
 from app.core.logging import configure_logging
+from app.core.login_limiter import LoginLimiter
 from app.core.payments import Payments
 from app.core.proxy import ProxyContext
 from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
@@ -57,6 +58,8 @@ class RequestIdMiddleware:
         async def send_with_request_id(message: Message) -> None:
             if message["type"] == "http.response.start":
                 MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+                if scope["path"].startswith("/api/"):
+                    MutableHeaders(scope=message)["Cache-Control"] = "no-store"
             await send(message)
 
         await self.app(scope, receive, send_with_request_id)
@@ -79,6 +82,9 @@ def create_app(
         configure_logging()
         engine = create_engine(resolved.database_url.get_secret_value())
         sessions = create_session_factory(engine)
+        app.state.sessions = sessions
+        app.state.web_origin = resolved.web_origin
+        app.state.login_limiter = LoginLimiter()
         repo = Repository(sessions)
         async with httpx.AsyncClient(trust_env=not resolved.mock_payment_enabled) as client:
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
@@ -122,6 +128,8 @@ def create_app(
     )
     app.add_middleware(RequestIdMiddleware)
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(admin.router)
     app.include_router(chat.router)
     app.include_router(models.router)
 

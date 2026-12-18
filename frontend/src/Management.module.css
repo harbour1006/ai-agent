@@ -1,0 +1,50 @@
+.page {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  color: #182e4c;
+}
+.heading, .toolbar, .footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.heading h1 { font-size: 24px; line-height: 1.4; margin: 0; }
+.heading p { margin: 6px 0 0; color: #566985; font-size: 14px; }
+.panel {
+  background: #fff;
+  border: 1px solid #e1e8f2;
+  box-shadow: 0 4px 14px rgb(30 66 108 / 4%);
+  border-radius: 14px;
+  overflow: hidden;
+}
+.toolbar, .footer { padding: 18px 22px; }
+.toolbar { justify-content: flex-start; }
+.search { max-width: 300px; }
+.filter { width: 134px; }
+.toolbar > button:last-child { margin-left: auto; }
+.scroll { overflow-x: auto; }
+.scroll:focus-visible { outline: 2px solid #176ce0; outline-offset: -2px; }
+.scroll table { border-collapse: collapse; width: 100%; text-align: left; white-space: nowrap; font-size: 14px; }
+.scroll th, .scroll td { padding: 16px; border-bottom: 1px solid #edf1f6; }
+.scroll th { padding-block: 12px; font-size: 13px; font-weight: 600; color: #485c78; background: #f4f7fc; }
+.scroll tr:hover td { background: #f8fbff; }
+.scroll tr > :first-child { padding-left: 22px; min-width: 175px; max-width: 320px; }
+.scroll tr > :last-child { padding-right: 22px; text-align: right; }
+.scroll td:nth-child(3) { max-width: 200px; }
+.scroll td:first-child, .scroll td:nth-child(3), .subject { overflow-wrap: anywhere; white-space: normal; }
+.detail, .footer { font-size: 13px; color: #60718b; }
+.detail { display: block; margin-top: 3px; }
+.panel .placeholder { padding: 42px 0; text-align: center; }
+@media (max-width: 680px) {
+  .heading { align-items: flex-start; }
+  .heading h1 { font-size: 22px; }
+  .toolbar, .footer { padding: 14px; gap: 8px; }
+  .search { max-width: none; flex-basis: 100%; }
+  .filter { flex: 1 1 106px; min-width: 0; }
+  .scroll th, .scroll td { padding: 12px; }
+  .scroll tr > :first-child { padding-left: 14px; width: 175px; }
+}

@@ -84,6 +84,13 @@ def build_parser() -> argparse.ArgumentParser:
     write = argparse.ArgumentParser(add_help=False)
     write.add_argument("--operator", type=_operator, required=True, help="declared operator ID")
 
+    user = groups.add_parser("user").add_subparsers(dest="action", required=True)
+    bootstrap = user.add_parser("bootstrap-admin", parents=[write])
+    bootstrap.add_argument("--username", required=True)
+    bootstrap.add_argument("--email", required=True)
+    recover = user.add_parser("recover-admin", parents=[write])
+    recover.add_argument("--username", required=True)
+
     customer = groups.add_parser("customer").add_subparsers(dest="action", required=True)
     customer.add_parser("create", parents=[write]).add_argument("--name", required=True)
     customer.add_parser("list")
@@ -380,6 +387,10 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     engine = create_engine(url)
     sessions = create_session_factory(engine)
     try:
+        if args.group == "user":
+            from scripts.identity import run_identity
+
+            return await run_identity(args, sessions)
         if args.group == "audit":
             if args.date_from and args.date_to and args.date_from > args.date_to:
                 raise ValueError("--to is before --from")

@@ -1,4 +1,4 @@
-# 模型网关（阶段 7：对账与审计）
+# 河北OPC Token平台（阶段 8A：身份认证与工作区）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
@@ -344,3 +344,37 @@ gwctl upstream estimate --account default
 ### 4. 离线复现
 
 `ALERT_WEBHOOK_URL='' TEST_DATABASE_URL='' uv run pytest -q tests/test_daily.py tests/test_reports.py` 在独立临时库用脱敏夹具验证缺文件、制造 1 个输出 token 差异、告警、查询复核、恢复原文件后两笔匹配、账本不变，以及毛利和快照边界。无真实上游、支付或 Webhook 调用。
+
+## 阶段 8A：河北OPC Token平台网页登录
+
+无默认账号，不开放注册。以下为本机体验步骤，**请在新的终端中使用独立本地库**，勿覆盖已有业务 `.env`。从仓库根目录执行：
+
+```bash
+uv sync
+mkdir -p var/portal
+export DATABASE_URL="sqlite+aiosqlite:///$PWD/var/portal/portal.sqlite3"
+export WEB_ORIGIN=http://localhost:5173 MODELS='[]' MOCK_PAYMENT_ENABLED=false ALERT_WEBHOOK_URL=''
+export SETTLEMENT_JOURNAL_PATH="$PWD/var/portal/settlement_journal.jsonl"
+uv run alembic upgrade head
+# 以下两条只需首次执行；交互输入两次密码，不要把密码放在命令行中
+uv run python scripts/gwctl.py user bootstrap-admin --username admin --email admin@example.org --operator local
+uv run python scripts/gwctl.py customer create --name 演示企业 --operator local
+uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log
+```
+
+上述体验不配置可调用模型。现有 PostgreSQL 环境请先备份并确认目标库，迁移从 0005 到 0006；不自动创建客户登录账号，身份表非空时禁止直接降级。日常运行沿用原有模型配置，不要给业务环境设置空的 MODELS。
+
+另开终端，使用 Node 24，在仓库根目录运行：
+
+```bash
+cd frontend
+npx --yes pnpm@10.15.1 install --frozen-lockfile
+npx --yes pnpm@10.15.1 dev
+```
+
+浏览器访问 `http://localhost:5173/login`，域名与端口必须和后端 `WEB_ORIGIN` 完全相同，不要混用 localhost 和 127.0.0.1。开发代理 `/api` 指向本机 8000（可用 API_ORIGIN 改），品牌用 VITE_APP_NAME 覆盖，前端环境变量不能含凭据。非本机须用 HTTPS、可信同源反向代理并正确配置来源地址及 SPA 路由回退，不能直接公开开发服务器。
+
+1. 首个管理员登录，在账号管理新建邀请，选客户角色和已有客户，复制一次性链接，经安全渠道交给本人。用独立浏览器窗口打开，设置 12～128 字符的口令，再用邮箱或用户名登录。邀请 24 小时有效，重发废止旧链接；地址片段读取后即清除，不要刷新激活页。
+2. 管理员核实身份后可签发 30 分钟重置链接，签发时旧登录即失效，过期或撤销后需要重新签发。停用单个网页用户不影响模型 Key；重新启用须重新邀请或重置。停用整个客户会撤销其会话与链接，重新启用不恢复旧会话。
+3. 唯一有效超级管理员忘记口令时，仅服务器授权人员可在相同数据库配置下执行 `uv run python scripts/gwctl.py user recover-admin --username admin --operator local`，再次输入目标用户名并隐藏输入两次新密码。操作会撤销旧会话与链接。使用 `uv run python scripts/gwctl.py audit list` 查询审计。
+4. 前端检查：在 frontend 下依次执行 `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`。首次 `pnpm exec playwright install chromium`，或设置 `CHROMIUM_PATH` 为兼容的本机浏览器路径，再运行 `pnpm test:e2e`。没有全局 pnpm 时用 `npx --yes pnpm@10.15.1` 替代。端到端测试自行使用临时库和 15173/18088 端口，勿共享测试运行输出。设置 `PREVIEW_DIR=../var/preview` 可生成演示账号页面截图。

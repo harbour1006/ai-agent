@@ -1,0 +1,122 @@
+"""Browser credentials are independent of virtual API keys."""
+
+import hashlib
+import re
+import secrets
+from datetime import timedelta
+from uuid import UUID
+
+from fastapi import Request, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import GatewayError
+from app.db.models import CUSTOMER_ACTIVE, Customer, User, UserSession, utcnow
+
+SESSION = "web_session"
+CSRF = "web_csrf"
+IDLE = timedelta(minutes=30)
+LIFETIME = timedelta(hours=12)
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
+
+
+def set_cookie(request: Request, response: Response, name: str, token: str | None) -> None:
+    response.set_cookie(
+        name,
+        token or "",
+        path="/api",
+        secure=request.app.state.web_origin.startswith("https://"),
+        httponly=True,
+        samesite="strict",
+        max_age=None if token else 0,
+    )
+
+
+def csrf_token(request: Request, response: Response) -> str:
+    value = request.cookies.get(CSRF, "")
+    if not _TOKEN.fullmatch(value):
+        value = secrets.token_urlsafe(32)
+        set_cookie(request, response, CSRF, value)
+    return value
+
+
+def require_csrf(request: Request) -> None:
+    token = request.cookies.get(CSRF, "")
+    headers = request.headers.getlist("x-csrf-token")
+    if (
+        request.headers.getlist("origin") != [request.app.state.web_origin]
+        or not _TOKEN.fullmatch(token)
+        or len(headers) != 1
+        or not _TOKEN.fullmatch(headers[0])
+        or not secrets.compare_digest(token, headers[0])
+    ):
+        raise GatewayError(403, "请求来源或安全令牌无效", "permission_error", "csrf_failed")
+
+
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def session_hash(request: Request) -> str | None:
+    token = request.cookies.get(SESSION, "")
+    return digest(token) if _TOKEN.fullmatch(token) else None
+
+
+async def active_user(
+    db: AsyncSession, user_id: UUID, customer_id: UUID | None
+) -> tuple[User | None, str | None]:
+    # Same lock order as customer disablement: customer -> user -> sessions.
+    customer_name = None
+    if customer_id is not None:
+        customer = await db.get(Customer, customer_id, with_for_update={"read": True})
+        if customer is None or customer.status != CUSTOMER_ACTIVE:
+            return None, None
+        customer_name = customer.name
+    user = await db.get(User, user_id, with_for_update=True)
+    if user is None or user.status != "active" or user.customer_id != customer_id:
+        return None, None
+    return user, customer_name
+
+
+def unauthorized() -> GatewayError:
+    return GatewayError(401, "请重新登录", "authentication_error", "session_invalid")
+
+
+async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserSession, str | None]:
+    hashed = session_hash(request)
+    if not hashed:
+        raise unauthorized()
+    row = (
+        await db.execute(
+            select(User.id, User.customer_id)
+            .join(UserSession)
+            .where(UserSession.token_hash == hashed, UserSession.revoked_at.is_(None))
+        )
+    ).one_or_none()
+    if row is None:
+        raise unauthorized()
+    user, name = await active_user(db, row.id, row.customer_id)
+    if user is None:
+        raise unauthorized()
+    now = utcnow()
+    session = await db.scalar(
+        select(UserSession)
+        .where(
+            UserSession.token_hash == hashed,
+            UserSession.user_id == user.id,
+            UserSession.revoked_at.is_(None),
+            UserSession.last_active_at > now - IDLE,
+            UserSession.expires_at > now,
+        )
+        .with_for_update()
+    )
+    if session is None:
+        raise unauthorized()
+    session.last_active_at = now
+    return user, session, name
+
+
+async def current_user(request: Request) -> User:
+    async with request.app.state.sessions.begin() as db:
+        user, _, _ = await authenticated(request, db)
+        return user
