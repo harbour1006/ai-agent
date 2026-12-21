@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import {backend} from './local'
 
 async function login(page:Page, username='admin', password=process.env.E2E_PASS!) {
   await page.goto('/login')
@@ -49,7 +50,7 @@ test('独立库导入、改价与恢复、上下架、授权和共享渠道',asy
   await page.getByText('确认关闭').click()
   const headers={Authorization:`Bearer ${key}`,'Content-Type':'application/json'}
   async function check(status:number) {
-    const base='http://127.0.0.1:18088/v1'
+    const base=`${backend}/v1`
     const list=await fetch(`${base}/models`,{headers})
     expect(list.status).toBe(200)
     expect((await list.json()).data.map((m:{id:string})=>m.id)).toEqual(status===200 ? [model] : [])
@@ -135,6 +136,14 @@ for (const [username,role] of [['operator','运营管理员'],['finance','财务
     await actor.goto('/admin/channels')
     await expect(actor.getByText(username==='operator' ? '配置就绪' : '无访问权限')).toBeVisible()
     await expect(actor.getByText('调整并发')).toHaveCount(0)
+    await actor.goto('/admin/funds')
+    await actor.getByRole('link',{name:'演示企业',exact:true}).click()
+    await expect(actor.getByText(/账实一致/)).toBeVisible()
+    await expect(actor.getByRole('button',{name:'人工入账'})).toHaveCount(username==='operator'?0:1)
+    await actor.goto('/admin/orders')
+    await expect(actor.getByText('订单列表')).toBeVisible()
+    await expect(actor.getByText('支付通知')).toHaveCount(username==='operator'?0:1)
+    expect((await actor.request.get('/api/admin/payment-callbacks')).status()).toBe(username==='operator'?403:200)
     await actor.close()
   })
 }

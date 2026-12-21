@@ -42,11 +42,14 @@ test('邀请激活、改密、权限隔离、停用和退出',async({page,browse
   await customer.getByRole('button',{name:'修改密码'}).click()
   await login(customer,'demo',next)
   await expect(customer.getByRole('heading',{name:'客户工作区'})).toBeVisible()
-  for (const path of ['/admin','/admin/models','/admin/prices','/admin/channels']) {
+  for (const path of ['/admin','/admin/models','/admin/prices','/admin/channels','/admin/funds','/admin/orders']) {
     await customer.goto(path)
     await expect(customer.getByText('无访问权限')).toBeVisible()
   }
   expect((await customer.request.get('/api/admin/catalog')).status()).toBe(403)
+  for (const resource of ['funds','ledger','holds','orders','payment-callbacks']) {
+    expect((await customer.request.get(`/api/admin/${resource}`)).status()).toBe(403)
+  }
   await page.reload()
   const row=page.getByRole('row').filter({hasText:'演示用户'})
   await expect(row).toBeVisible()

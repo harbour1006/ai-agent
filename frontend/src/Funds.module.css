@@ -1,0 +1,43 @@
+.page, .stack, .panel, .record { display: grid; grid-template-columns: minmax(0,1fr); color: var(--ink); gap: 16px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.page h1 { font-size: 25px; }
+.page h2 { font-size: 19px; }
+.panel { background: white; border: 1px solid var(--line); border-radius: 15px; padding: clamp(16px,2vw,26px); }
+.page small, .stack small { display: block; font-size: 13px; color: #526887; line-height: 1.65; }
+.page a { color: #174fc5; text-decoration: none; }
+.page a:hover { text-decoration: underline; }
+.line, .end, .filters { display:flex; flex-wrap:wrap; align-items:center; gap: 10px; }
+.line { gap: 12px 18px; }
+.line > button, .line .end { margin-left: auto; }
+.end { justify-content: flex-end; }
+.record { border-top: 1px solid var(--line); padding-top: 18px; gap: 8px; line-height: 1.65; }
+.record:first-child { border-top: 0; padding-top: 0; }
+.record strong { font-size: 16px; }
+.amounts { display:grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; margin:0; padding: 18px; border-radius: 10px; background:#f4f7fd; }
+.amounts dt { color: #526887; font-size: 13px; }
+.amounts dd { margin: 6px 0 0; font-size: clamp(17px,2vw,25px); font-weight: 600; }
+.record .amounts { background:none; padding: 0; }
+.record dd { font-size: 16px; }
+.negative { color:#aa2d23; }
+.delta { color:#164dbf; font-size:18px; }
+.filters select, .filters input { border: 1px solid #c8d3e3; color: var(--ink); background: white; padding: 6px 10px; min-height: 34px; width: min(100%, 164px); border-radius: 8px; font: inherit; }
+.filters select:focus-visible, .filters input:focus-visible { outline: 2px solid var(--blue); }
+.stack { margin:20px 0; gap:14px; }
+.stack label input { margin-top: 5px; }
+.compare { width:100%; text-align:right; border-collapse:collapse; table-layout:fixed; }
+.compare th, .compare td { padding:10px 6px; border-bottom:1px solid var(--line); }
+.compare th:first-child { width:22%; text-align:left; }
+.compare thead { background:#f4f7fd; }
+.compare tbody td:last-child { font-weight:600; }
+@media (max-width:600px) {
+  .page h1 { font-size:21px; }
+  .page .line { gap: 8px; }
+  .page .line > small { order:3; flex-basis:100%; }
+  .amounts { grid-template-columns:1fr; padding:12px; gap:5px; }
+  .amounts > div { display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+  .amounts dt { flex-shrink:0; }
+  .amounts dd { margin:0; text-align:right; }
+  .filters select, .filters input { flex:1 1 135px; min-width:0; }
+  .filters button { flex:1 1 40%; }
+  .stack { font-size:13px; }
+  .compare th, .compare td { padding: 8px 2px; }
+}

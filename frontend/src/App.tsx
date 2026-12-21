@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons'
+import { WalletOutlined, FileTextOutlined, ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons'
 import { Alert, Avatar, Button, Drawer, Result, Spin } from 'antd'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, expiredEvent, type User } from './api'
@@ -13,6 +13,9 @@ const Management = lazy(() => import('./Management'))
 const Overview = lazy(() => import('./Overview'))
 const Customers = lazy(() => import('./Customers'))
 const ApiKeys = lazy(() => import('./ApiKeys'))
+const Funds = lazy(() => import('./Funds'))
+const funds = '/admin/funds'
+const orders = '/admin/orders'
 const Catalog = lazy(() => import('./Catalog'))
 const catalogPages = [
   { view: 'models', label: '模型管理', icon: <ClusterOutlined /> },
@@ -97,6 +100,10 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
     <Brand />
     <NavLink end onClick={() => setOpen(false)} to={home(user)}><AppstoreOutlined />{title(user)}</NavLink>
     {user.role !== 'customer' && <NavLink onClick={() => setOpen(false)} to={customers}><BankOutlined />客户管理</NavLink>}
+    {user.role !== 'customer' && <>
+      <NavLink onClick={() => setOpen(false)} to={funds}><WalletOutlined />资金管理</NavLink>
+      <NavLink onClick={() => setOpen(false)} to={orders}><FileTextOutlined />模拟订单</NavLink>
+    </>}
     {canManage(user) && <>
       <NavLink onClick={() => setOpen(false)} to={keys}><KeyOutlined />API Key 管理</NavLink>
       <NavLink onClick={() => setOpen(false)} to="/admin/users"><TeamOutlined />账号管理</NavLink>
@@ -109,6 +116,7 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
   const customerId = customerPath.exec(pathname)?.[1]
   if (pathname === home(user)) content = user.role === 'customer' ? <Workspace user={user} /> : <Overview user={user} />
   else if ((pathname === customers || customerId) && user.role !== 'customer') content = <Customers key={pathname} user={user} customerId={customerId} />
+  else if ((pathname === funds || pathname === orders) && user.role !== 'customer') content = <Funds key={pathname} user={user} orders={pathname === orders} />
   else if (catalog) content = <Catalog key={pathname} user={user} {...catalog} />
   else if (pathname === keys && canManage(user)) content = <ApiKeys user={user} />
   else if (pathname === security) content = <Auth action="change-password" onDone={(_, notice) => leave(notice)} />
@@ -174,6 +182,6 @@ export default function App({ initialToken }: { initialToken?: string }) {
         navigate(user ? home(user) : '/login', {replace:true, state: notice})
       }} />
   }
-  if (!['/', '/admin', '/console', security, customers, keys, ...management, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
+  if (!['/', '/admin', '/console', security, customers, keys, funds, orders, ...management, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
   return <Protected />
 }

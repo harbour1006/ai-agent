@@ -1,4 +1,4 @@
-# 河北OPC Token平台（阶段 8C：模型、渠道与价格管理）
+# 河北OPC Token平台（阶段 8D：资金与订单管理）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
@@ -426,3 +426,38 @@ uv run python scripts/gwctl.py models import --file config/models.yaml --apply -
 - 管理页面 `/admin/models`、`/admin/prices`、`/admin/channels` 共用 `GET /api/admin/catalog`。超级管理员经 CSRF 验证后，以 `POST /api/admin/catalog` 提交操作、预期目录修订、原因、明确确认和 `Idempotency-Key`；同标识异参或过期编辑返回 409，刷新核实再操作。不要在名称或原因填写隐私、凭据。运营仅看业务信息和售价，财务可查双价，客户无权访问。新增模型默认下架，重新上架恢复原授权，`*` 包含新增上架项。
 - 售价和成本是十进制字符串，元/百万 token，至多两位小数；不接受低于成本的售价。修改后只影响后续准入，排队请求不换价，停用、下架在转发前复核。价格恢复复制旧单价创建新版本，不改历史。旧账无版本时按“历史版本未知”处理。对账使用实际发送模型名，缺失则按原请求名；经营报表仍按客户请求模型统计。
 - 优先在价格历史恢复或发布新修订。紧急切回 YAML 必须先停准入、排空、检查日志及冻结，保留现场备份，逐项核对回退文件与**当前**有效价格、上架状态和容量（不可重新开放已停用渠道或下架模型）。记录变更单、操作人、原因、时间、目录修订与文件摘要，明确切为 `yaml` 后重启并复查；严禁删历史、降级丢表、双写或自动回退。恢复数据库模式前重新预览和审核差异。
+
+## 阶段 8D：资金与订单管理
+
+已在 8C `0008` 的数据库无需新增迁移。不要为查看演示开启业务库模拟支付。后台 `/admin/funds` 可从客户详情进入，`/admin/orders` 仅在隔离模拟环境查询订单。运营只读脱敏摘要，财务和超级管理员可调账并查看模拟通知，客户无此管理权限。**本阶段没有真实支付或退款。**
+
+### 本机临时演示（Bash / WSL）
+
+以下使用备用端口 18089、15174，不必关闭原 8C 演示。确认已安装后端与前端依赖。使用两个终端，不要公开端口。终端一在仓库根目录执行，输入一次新的临时管理口令：
+
+```bash
+(
+  set -e
+  export PORTAL_ALT_PORTS=1
+  export PORTAL_TEST_DIR="$(mktemp -d)"
+  export E2E_MOCK_SECRET="$(uv run python -c 'import secrets; print(secrets.token_hex(32))')"
+  read -rsp '临时管理员口令：' E2E_PASS; printf '\n'
+  export E2E_PASS
+  uv run python -m tests.portal_server
+)
+```
+
+终端二在 `frontend/` 执行：
+
+```bash
+API_ORIGIN=http://127.0.0.1:18089 npx --yes pnpm@10.15.1 exec vite --host 127.0.0.1 --port 15174 --strictPort
+```
+
+浏览器打开 `http://127.0.0.1:15174`，用户名 `admin`。本地脚本初始化临时库、假上游和模拟支付；正常停止时移除演示数据库，不能用于保留运营记录。旧 8C 演示命令请改用上述方式。需要完整订单样例时，在关闭手动演示后从 `frontend/` 运行 `PORTAL_ALT_PORTS=1 pnpm test:e2e`，测试通过原有模拟支付流程建单、重复通知和冲正，管理页面本身不能代客支付。
+
+### 验收与异常处理
+
+1. 选零余额客户，入账 10 元、扣减 2.500001 元、从扣减流水全额冲正，余额应依次为 10、7.499999、10 元。确认页检查客户 UUID、方向、原流水、原因、前后可用额；若余额或可用额将为负要额外确认。停用客户调账不会解禁。完整消费、充值及冻结案例见 `STAGE-8D-TASKS.md` §4.1。
+2. `GET /api/admin/funds` 及 `/{customer_id}` 查账户，`/api/admin/ledger` 及 `/{entry_id}` 查流水，`/api/admin/holds` 查冻结。历史列表参数 `page`、`page_size`、`date_from`、`date_to`，默认近 7 天、最多 90 天，北京时间。当前冻结和精确关联默认不限日期。订单及通知分别为 `/api/admin/orders`、`/api/admin/payment-callbacks`，模拟未开启返回 404。到账已冲正不表示支付失败，也不表示退款。
+3. `POST /api/admin/funds/preview` 不入账；`/api/admin/funds/commit` 需有效会话、CSRF、确认、预览凭证和 `Idempotency-Key`。预览 5 分钟有效，变动或重启后需重做。响应丢失时保留原标识同参重试并查原流水；刷新后先核账，切勿换标识盲目重做。不同标识的同额操作可能是不同账务。
+4. 账实不一致或恢复状态不明时停止人工处理，由授权人员核对目标库、`uv run python scripts/gwctl.py balance verify`、原流水、审计、独占结算日志和告警。不得删除损坏日志、按时长手工解冻或用人工入账掩盖差异。错账按原流水冲正；已冲正记录不能再次冲正。回退应用前暂停资金写入、排空在途并备份数据库和日志，核对未确认回执及待重放记录，保留 `0008` 和全部账务、审计与幂等记录，禁止降级删表。

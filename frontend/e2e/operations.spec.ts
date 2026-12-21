@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
+import {backend} from './local'
 
 function cli(...args:string[]) {
   return execFileSync('uv', ['run','python','scripts/gwctl.py',...args], {
@@ -57,7 +58,7 @@ test('开户、预选邀请、签发、消费、改限额、吊销及停启', as
   await page.getByText('确认关闭').click()
   await expect(page.getByTestId('issued-key')).toHaveCount(0)
   const chat=async(name=model)=>{
-    const r=await fetch('http://127.0.0.1:18088/v1/chat/completions',{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:name,messages:[{role:'user',content:'hi'}]})})
+    const r=await fetch(`${backend}/v1/chat/completions`,{method:'POST',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},body:JSON.stringify({model:name,messages:[{role:'user',content:'hi'}]})})
     await r.text()
     return r.status
   }

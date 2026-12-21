@@ -575,74 +575,17 @@ class BalanceRepository:
         reason: str,
         operator: str,
     ) -> LedgerEntry:
-        """Manual credit (amount > 0) or debit (amount < 0). Debits may make the balance
-        negative (an operator decision)."""
-        if amount_micro == 0:
-            raise LedgerError("amount must not be zero")
-        entry_type = LEDGER_CREDIT if amount_micro > 0 else LEDGER_DEBIT
         async with self._sessions.begin() as session:
-            balance_after = await _change_balance(session, customer_id, amount_micro)
-            entry = LedgerEntry(
-                customer_id=customer_id,
-                entry_type=entry_type,
-                amount_micro=amount_micro,
-                balance_after_micro=balance_after,
-                reason=reason,
-                operator=operator,
-                created_at=utcnow(),
-            )
-            session.add(entry)
-            await session.flush()
-            record_audit(
-                session,
-                operator,
-                f"balance.{entry_type}",
-                "ledger_entry",
-                entry.id,
-                {"customer_id": str(customer_id), "amount_micro": amount_micro},
-            )
-        return entry
+            return await post_manual(session, customer_id, amount_micro, reason, operator)
 
     async def reverse(self, entry_id: uuid.UUID, reason: str, operator: str) -> LedgerEntry:
-        """Cancel an entry with an opposite one. Each entry can be reversed once; reversals
-        themselves cannot be reversed."""
-        try:
-            async with self._sessions.begin() as session:
-                original = await session.get(LedgerEntry, entry_id)
-                if original is None:
-                    raise NotFoundError(f"ledger entry {entry_id} not found")
-                if original.entry_type == LEDGER_REVERSAL:
-                    raise LedgerError("a reversal cannot be reversed")
-                balance_after = await _change_balance(
-                    session, original.customer_id, -original.amount_micro
-                )
-                entry = LedgerEntry(
-                    customer_id=original.customer_id,
-                    entry_type=LEDGER_REVERSAL,
-                    amount_micro=-original.amount_micro,
-                    balance_after_micro=balance_after,
-                    reverses_entry_id=original.id,
-                    reason=reason,
-                    operator=operator,
-                    created_at=utcnow(),
-                )
-                session.add(entry)
-                await session.flush()
-                record_audit(
-                    session,
-                    operator,
-                    "ledger.reverse",
-                    "ledger_entry",
-                    entry.id,
-                    {
-                        "customer_id": str(original.customer_id),
-                        "amount_micro": entry.amount_micro,
-                        "reverses_entry_id": str(original.id),
-                    },
-                )
-        except IntegrityError as exc:
-            raise LedgerError(f"ledger entry {entry_id} has already been reversed") from exc
-        return entry
+        async with self._sessions.begin() as session:
+            original = await session.get(LedgerEntry, entry_id)
+            if original is None:
+                raise NotFoundError(f"ledger entry {entry_id} not found")
+            return await post_manual(
+                session, original.customer_id, -original.amount_micro, reason, operator, original
+            )
 
     async def balance(self, customer_id: uuid.UUID) -> BalanceView:
         async with self._sessions() as session:
@@ -704,3 +647,60 @@ def _decimal(value: object) -> Decimal:
     if isinstance(value, Decimal):
         return value
     return Decimal(str(value)).quantize(Decimal("0.00000001"))
+
+
+async def post_manual(
+    session: AsyncSession,
+    customer_id: uuid.UUID,
+    amount_micro: int,
+    reason: str,
+    operator: str,
+    original: LedgerEntry | None = None,
+    *,
+    web_details: dict | None = None,
+) -> LedgerEntry:
+    """Caller owns the transaction. Serialize CLI and web reversals on the balance row."""
+    if not amount_micro or not -(2**63) <= amount_micro < 2**63:
+        raise LedgerError("amount must not be zero or out of range")
+    account = await session.get(CustomerBalance, customer_id, with_for_update=True)
+    if account is None:
+        raise NotFoundError(f"no balance account for customer {customer_id}")
+    kind = LEDGER_CREDIT if amount_micro > 0 else LEDGER_DEBIT
+    details = {"customer_id": str(customer_id), "amount_micro": amount_micro, "source": "cli"}
+    if web_details is not None:
+        details.update(web_details, source="web")
+    if original:
+        if original.entry_type == LEDGER_REVERSAL:
+            raise LedgerError("a reversal cannot be reversed")
+        if original.customer_id != customer_id or amount_micro != -original.amount_micro:
+            raise LedgerError("invalid reversal")
+        if await session.scalar(
+            select(LedgerEntry.id).where(LedgerEntry.reverses_entry_id == original.id)
+        ):
+            raise LedgerError(f"ledger entry {original.id} has already been reversed")
+        kind = LEDGER_REVERSAL
+        details["reverses_entry_id"] = str(original.id)
+    if not -(2**63) <= account.balance_micro + amount_micro < 2**63:
+        raise LedgerError("balance overflow")
+    after = await _change_balance(session, customer_id, amount_micro)
+    entry = LedgerEntry(
+        customer_id=customer_id,
+        entry_type=kind,
+        amount_micro=amount_micro,
+        balance_after_micro=after,
+        reverses_entry_id=original.id if original else None,
+        reason=reason,
+        operator=operator,
+        created_at=utcnow(),
+    )
+    session.add(entry)
+    await session.flush()
+    record_audit(
+        session,
+        operator,
+        "ledger.reverse" if original else f"balance.{kind}",
+        "ledger_entry",
+        entry.id,
+        details,
+    )
+    return entry

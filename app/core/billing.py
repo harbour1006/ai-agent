@@ -139,6 +139,9 @@ class Settler:
                 request_id, record.usage.customer_id, record.charge_micro, record.usage.model_dump()
             )
 
+    def pending_recovery(self, request_id: str) -> bool:
+        return request_id in self._pending
+
     async def _completed(self, request_id: str) -> None:
         if request_id in self._pending:
             self._pending.remove(request_id)

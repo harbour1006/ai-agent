@@ -208,6 +208,7 @@ function Detail({ user, id }: { user: User; id: string }) {
         <div className={layout.heading}>
           <div className={s.identity}><div className={s.title}><h1>{row.name}</h1><Status status={row.status} /></div>
             <Identifier id={row.id} /><p>创建于 {time(row.created_at)}（北京时间）</p></div>
+          <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>
           {writable(user) && <Service key={row.status} customer={row} />}
         </div>
         <dl className={s.balances}>
