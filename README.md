@@ -2,7 +2,7 @@
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
-> **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。
+> **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。本页操作说明针对 8F 单经营主体。多租户仍处于设计阶段：[交接索引](docs/PROJECT_STATUS.md) · [总体设计](docs/MULTI_TENANT_DESIGN.md) · [迁移规范](docs/MULTI_TENANT_MIGRATION.md) · [MT-A 草案](MT-A-TASKS.md)。旧版全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换，也不可用作只读预检。
 
 ## 环境准备
 
@@ -381,7 +381,7 @@ npx --yes pnpm@10.15.1 dev
 
 ## 阶段 8B：运营首页与客户开户
 
-升级前备份目标库，核对 `DATABASE_URL`，再执行 `uv run alembic upgrade head`（8B 需要 0007，当前 head 见 8C）。迁移新增管理操作幂等表，有记录时拒绝直接降级。前端在 `frontend/` 执行 `npx --yes pnpm@10.15.1 install --frozen-lockfile`，再执行 `npx --yes pnpm@10.15.1 dev`。
+升级前备份目标库，核对 `DATABASE_URL`，再执行 `uv run alembic upgrade head`（8B 需要 0007，8F 基线为 0009）。迁移新增管理操作幂等表，有记录时拒绝直接降级。前端在 `frontend/` 执行 `npx --yes pnpm@10.15.1 install --frozen-lockfile`，再执行 `npx --yes pnpm@10.15.1 dev`。
 
 **本地验收**：8A 的 `MODELS=[]` 仅适合体验登录，无法选模型。沿用 8A 独立 SQLite 体验库和 WEB_ORIGIN，在项目根目录的新终端中启动假上游与网关：
 

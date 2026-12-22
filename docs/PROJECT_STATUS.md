@@ -1,36 +1,28 @@
 # 河北OPC Token平台｜新会话交接
 
-**交接基线：8D 已提交 `f46458f`；8E 已验收但仍在工作区，8F 也未提交，待负责人验收。** 以本地 `git status -sb` 和 `git log -1 --oneline` 为准；不要假设已推送或业务库已迁移。此页是索引，不代替原始要求。
+**交接基线：8F 已提交 `81a7916`，仍为单经营主体。MT-0 设计已确认，[MT-A 任务](../MT-A-TASKS.md) 待审核，未授权开发。** 以本地 `git status -sb` 和 `git log -1 --oneline` 为准；不要假设已推送或业务库已迁移。此页是索引，不代替原始要求。
 
 ## 接手顺序
 
 1. 阅读根目录 `AGENTS.md`、`PRD.md`、`docs/UPSTREAM_NOTES.md`、当前阶段任务文档，再按需看 `docs/DECISIONS.md` 和 `STAGE-8-TASKS.md`。上游事实以 UPSTREAM_NOTES 为准。无需加载历史聊天或 `original.txt`。
-2. 核实工作区已有修改并保留。默认单智能体，中文简报；8F 完整方案已授权，未验收不进入 8G。不得自动提交、推送、部署或操作业务库。
+2. 核实工作区已有修改并保留。默认单智能体，中文简报；当前先读 [MT-0 任务](../MT-0-TASKS.md) 和 [多租户总体设计](MULTI_TENANT_DESIGN.md)，再读 [迁移规范](MULTI_TENANT_MIGRATION.md) 和 [MT-A 任务](../MT-A-TASKS.md)，未经明确授权只讨论文档。不得自动提交、推送、部署或操作业务库。
 3. 子阶段交付后更新本页。计划、未验证行为和实际测试结果分开记录。
 
-## 已完成与未完成
+## 新旧架构不可混淆
 
-| 阶段 | 可复用能力 |
-|---|---|
-| 1–2 | 单上游 MoMA、OpenAI 兼容对话、虚拟 Key、模型白名单、滑动 RPM、单实例内存并发闸门与公平队列 |
-| 3–4 | 两种 usage、响应改写、双价计量、预扣、结算、只追加账本、人工调账 |
-| 5 | **仅模拟**充值与订单，独立演示库、假上游、失败结算本地日志重放。未接真实收款、发票、退款 |
-| 6 | 暂缓 `/v1/messages`，见 D-048，不阻塞 8C |
-| 7 | **离线**导出对账、审计、毛利与上游余额估算；不是实时账单。见 D-049～051 |
-| 8A–8B | 网页会话、邀请、四角色、运营首页、客户与 Key 管理、幂等及审计。见 D-052～056 |
-| 8C | 模型目录、单渠道和共享闸门、双价发布/恢复、在途快照与别名对账。见 D-057～058 |
-| 8D | 账户、流水、冻结查询；网页预览、人工入账/扣减、全额冲正；仅隔离模拟订单与通知只读。见 D-059～060 |
-| 8E | 用量、经营报表、完整日账上传、批次差异复核、余额快照估算、审计查询。见 D-061～062 |
-| 8F | 客户工作区、授权策略、客户共享 RPM/并发、受限 Key、用量、账本、模拟订单及接入指引。见 D-063～064 |
-
-后续：8G 官网文档 → 8H 集成验收。阶段 9 再做多实例、故障转移等。不得把模拟验收当作公网或真实支付上线许可。
+- [PRD v0.3](../PRD.md) 与 D-065～067 定义目标，不是现状。平台管理经营租户，经营租户各自采购、统一定价、向下游企业收款。`customers` 仍是企业，`users` 是操作人，不能直接当成租户。企业内多账号共享资源，企业间余额独立。先前甲乙数据相同已确认是配置问题。
+- 8F 已有四角色、管理端 `/admin`、企业 `/console`、受限自助 Key 和企业共享限流。当前模型、价格及管理身份仍属单经营主体。目标新增 `/platform`，独立平台身份只看批准汇总，自营另设租户管理员，不自动提升旧 `super_admin`。用户名和邮箱全局唯一，一个账号一个工作区。
+- [MT-A 草案](../MT-A-TASKS.md) 只含主体、身份、企业锚点、邀请恢复、盘点与过渡封锁。重点评审 §2～5；`0010` 仅候选编号。启用身份不等于开放经营。当前只支持日账文件自动比对，不支持在线拉取；充值仅隔离模拟。
 
 ## 修改前先定位
 
 - 后端 Python 3.12、uv、FastAPI、异步 httpx、SQLAlchemy、Alembic。入口 `app/main.py`，数据库迁移文件最新 `0009`（不是实际库状态）。`scripts/gwctl.py` 是运营 CLI。
 - `MODEL_CONFIG_SOURCE` 默认 `yaml`（兼容旧配置，网页只读）；数据库模式必须先显式导入，切换与回退见 README 8C。`app/core/catalog.py` 负责统一目录、服务器端点校验、初始化和版本，`app/api/admin/catalog.py` 提供角色裁剪的目录与发布操作。不擅自转换实际库。
 - 调用路径：`app/core/proxy.py` → `billing.py` 预扣 → `gate.py` → 流式/非流式转发 → `metering.py`、`pricing.py`、`app/db/repo.py` 结算。`app/core/journal.py` 恢复时不得按新价格重算。`margin.py` 报表读历史金额。注意 `gwctl` 模型校验及 `upstream_balance.py` 也有配置依赖。
-- 前端 `frontend/`：React 19、TypeScript、Vite、Ant Design 5、TanStack Query、ECharts、pnpm 10.15.1。`src/App.tsx` 路由及权限导航、`api.ts` 请求封装、`ApiKeys.tsx` 模型选择；沿用现有中文界面。`Catalog.tsx`、`CatalogEditor.tsx` 为 8C 页面。启动步骤见 README 阶段 8A～8C。8A 的空模型配置不适合业务演示。
+- 前端 `frontend/`：React 19、TypeScript、Vite、Ant Design 5、TanStack Query、ECharts、pnpm 10.15.1。`src/App.tsx` 路由及权限导航、`api.ts` 请求封装、`ApiKeys.tsx` 模型选择；沿用现有中文界面。`Catalog.tsx`、`CatalogEditor.tsx` 为 8C 页面。启动步骤见 README 阶段 8A～8F。8A 的空模型配置不适合业务演示。
+
+- 身份重点：`app/api/auth/`、`app/api/admin/__init__.py`、`app/core/invitations.py`、`app/db/models.py`、`scripts/identity.py`。检查全局最后管理员保护、角色反向判断、登录和邀请范围、旧审计及后台任务，不能只改导航。客户端入口 `app/api/console.py`、`frontend/src/Console.tsx`，企业限额 `app/api/access_policy.py`。
+- [迁移规范](MULTI_TENANT_MIGRATION.md) 覆盖 22 张表及库外日志。网关启动会重放结算和回收冻结，不可用于只读预检。未确认的经营归属不得默认迁入自营。历史阶段只按需查阅；MT-A 先核对 D-052～056、D-063～067。
 
 ## 不可破坏的约束
 
@@ -39,40 +31,13 @@
 - 闸门默认 32，不能借别名或新建渠道绕过共享上限。上游有两种响应形态，不按返回名 `-1017` 自动调价。日夜成本时段、形态一对账 ID、缓存隔离及断开实际账单仍待确认。
 - 网页会话和模型 Key 独立；角色与字段在后端裁剪。上游 Key 仅从环境注入。不要读取、打印或复制 `.env` 的密钥，不把凭据、提示词或输出写入日志、截图和仓库。
 
-## 8F 验证与交接（迁移 0009，工作区版本）
+## 8F 已验证基线（`81a7916`，非本轮重跑）
 
-- 客户独立入口 `app/api/console.py`、字段投影 `app/core/console.py`，管理策略 `app/api/access_policy.py`。升级前备份并排空，先在副本演练。0009 不自动开通，关闭自助不解除上限，旧版本无法识别策略时禁止恢复准入。演示和回退见 README 8F。保持 8E 未提交内容，不要将本地演示库或截图提交。
-- 2026-12-22：修复读取请求体遇 ClientDisconnect 被归为 500 的路径，改记 499，未准入无冻结；上游响应前断开测试先同步假上游收件再启动原 300 ms 读超时。首次全量 `test_risk_and_holds` 曾缺 entry 字段，原因未确认，未修改资金逻辑或断言。相关 5 项专项连续 5 轮通过；重新计数后独立 PostgreSQL 16 全量连续三轮各 **557 通过、1 跳过**（仅 live），退出码均为 0。
-- SQLite 全量 **543 通过、15 跳过**（14 项 PostgreSQL 专项及 live）。前端冻结安装、类型检查、ESLint、构建通过；Vitest **77/77**、Playwright **11/11**。主入口 805.31 kB 仍有体积提示。桌面与 390px 截图 `var/preview/8f-*.png`。双客户、同主体双账号、重复模拟通知、消费后余额 9.999526、合计第 7 次限流、两笔冻结 6 元及取消后归零、吊销重建、下架和权限已验证。
-- 独立演练通过：YAML / 数据库模式下 CLI 与网页共享名额、通配及超限拒绝、客户吊销管理员签发的 Key、停用单个登录不吊销模型 Key、跨日冲正和 388 微元精度。CLI 充值审计保持原字段；首次 SQLite 资金回滚用例曾返回 409，后续全量与 PostgreSQL 专项重跑未复现。200 请求旧用例增加真实预扣同步点，确保覆盖余额不足，不放宽结算及并发断言。
-- 后续须先验收 8F，再单独审核 8G 公开模型/售价、品牌及文档范围。上线授权、合规、协议、真实收款和多实例不在本阶段。
-
-## 8E 验证与交接（基于 `f46458f`，无新增迁移）
-
-- `app/api/admin/insights.py` 提供用量、经营报表、对账上传/批次/复核、上游余额快照和审计查询；`app/core/insights.py` 复用 `margin_report`、`upstream_balance` 和阶段 7 批次逻辑，按角色裁剪字段。上传以清单与全部分页文本一次校验，不落原始文件，不接受服务器路径；默认限制清单 64 KiB、单页 8 MiB、总计 32 MiB、2000 页、单日 100000 条。
-- 本机独立 PostgreSQL 16 全量连续三轮各 **545 通过、1 跳过**（仅 live），退出码 0；SQLite 最终全量 **532 通过、14 跳过**（PostgreSQL 专项与 live）。全仓 Ruff 检查和格式检查通过。
-- 已覆盖新增上传校验/并发复用、四角色字段裁剪、报表与 CLI 同口径、充值不计收入与消费冲正、上游余额快照只追加与幂等、复核只追加不改账、审计财务白名单与来源区分。未直连上游 OpenAPI、未操作业务库、未调用真实支付或外部告警。
-- 前端冻结安装、TypeScript、ESLint、生产构建通过；Vitest **63/63**、Playwright **10/10** 最终通过，无跳过。桌面与 390px 窄屏脱敏截图见 `var/preview/8e-*.png`（不入库）；Vite 主入口约 805 kB 仍有体积提示。浏览器验收覆盖上传前预览、批次差异复核、角色字段隔离、金额快照和审计来源，使用独立临时 SQLite 与本机假上游。
-- 8E 已验收。8F 自助 Key 按明确策略逐客户开通。真实收款、退款与公网部署条件仍未关闭。
-
-## 8D 验证与交接（基于 `b417d69`，无新增迁移）
-
-- `app/api/admin/funds.py` 提供资金和模拟订单接口，`app/core/funds.py` 做预览、金额、核验和提交，`app/db/repo.py` 的 `post_manual` 供网页和 CLI 共用。独立演示按 README 8D 启动，旧 8C 手动启动命令需补临时模拟凭据。未开模拟支付不影响人工调账，订单数据接口关闭。
-- 本机独立 PostgreSQL 16 全量连续三轮各 **537 通过、1 跳过**（仅 live），退出码 0。客户共享锁调整后另跑一轮全量，结果相同。全仓 Ruff 与格式检查通过。
-- SQLite 全量 **525 通过、13 跳过**（12 项 PostgreSQL 专项与 live）。PostgreSQL 资金专项 **13 通过**，覆盖同标识、跨角色/CLI 竞争、入账与预扣、结算、回调交错、风险确认、审计回滚及待重放保护。
-- 前端冻结安装、类型、ESLint、构建、Vitest **47/47**、Playwright **8/8** 均通过，无跳过。Chromium headless shell 1248，备用端口 15174/18089。实测模拟充值冲正后余额 9.999526 元，重复通知不重复入账；3 元冻结、扣减后可用 −1 元，零扣费解冻后可用 2 元。脱敏截图 `var/preview/8d-*.png`，不入库。Vite 主入口 799.94 kB 仍有体积提示。
-- 8D 已验收；只追加账本与模拟订单不得编辑，不可把充值作为消费收入。真实收款、退款、部署均未授权。
-
-## 8C 验收基线（`b417d69`，迁移 0008）
-
-- 本机独立 PostgreSQL 16 全量连续三轮各 **524 通过、1 跳过**（仅 live），退出码 0。Ruff 检查与格式检查均通过。
-- SQLite **514 通过、11 跳过**（PostgreSQL 专项与 live）。隔离库实测 YAML → database → YAML，目录与扣费一致；PostgreSQL 存量 0007 升级保留历史、非空降级保护、竞争导入仅一个修订成功。未操作业务库。
-- 假上游输入 37、输出 50：已预扣的排队/流式/非流式各 474 微元，调价后新请求 711 微元，成本均 474 微元。验证了停用解冻、并发升降、审计失败回滚、失败重放和历史版本恢复。未验证真实上游账单，不作为定价建议。
-- 前端冻结安装、类型检查、ESLint、构建通过。Vitest 40/40（默认并发下既有 Key 测试超时，改用 3 个 worker 重跑，无放宽断言），Playwright 6/6（本机 Chromium headless shell 1248）。四角色与实扣 474 → 711 → 474 微元通过。桌面和 390px 脱敏截图见 `var/preview/8c-*.png`，不入库。Vite 主入口 798.24 kB 仍有体积警告。
-- 真实支付及公网合规条件仍未关闭。
-
-## 上次验收基线（8B，非本轮重跑）
-
-- PostgreSQL 三轮各 **513 通过、1 跳过**；SQLite **503 通过、11 跳过**；Vitest **33 通过**，Playwright **3 通过**。Ruff、类型、ESLint、构建通过；主包仍有体积提示。数量用于识别丢失测试，不替代新阶段验收。
+- PostgreSQL 16 连续三轮各 **557 通过、1 跳过**（live）；SQLite **543 通过、15 跳过**；Vitest **77/77**、Playwright **11/11**；Ruff、类型、ESLint、构建通过。Vite 主入口约 805 kB 有体积提示。双企业隔离通过不代表多租户验收。
+- 历史风险：资金回滚/负余额确认曾偶发失败，复跑未复现。读取请求体断连已按 499 处理；200 并发测试通过同步真实预扣覆盖余额不足。不得放宽并发和金额断言。
 - 根目录：`uv sync`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q`。默认临时 SQLite。**测试会删除并重建 TEST_DATABASE_URL 指定的库**，使用前核实是专用本机 `*_test`，不得复用业务库。关闭 live、外部 Webhook，测试只用假上游。
-- `frontend/`：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm test:e2e`。无全局 pnpm 时用 `npx --yes pnpm@10.15.1`；浏览器环境与脱敏截图说明见 README。不要提交 `var/` 或构建产物。
+- `frontend/`：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm test:e2e`。无全局 pnpm 时用 `npx --yes pnpm@10.15.1`；旧验收用 WSL Chromium headless shell 1248，重查 `CHROMIUM_PATH`；备用 `PORTAL_ALT_PORTS=1` 使用 15174/18089，不接管已有服务。不要提交 `var/` 或构建产物。
+
+## 后续路线
+
+后续建议：MT-A 身份 → MT-B 数据隔离 → MT-C 独立采购 → MT-D 定价路由 → MT-E 资金订单 → MT-F 报表、离线对账与隔离验收 → 另审 8G 官网文档、8H 集成验收。MT-G 在线自动对账、MT-H 真实上游联调与验收分别延期，不自动启动。阶段 9 再做多实例、故障转移等。不得把模拟验收当作公网或真实支付上线许可。
