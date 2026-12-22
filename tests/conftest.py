@@ -60,6 +60,11 @@ class FakeUpstream:
     url: str
     state: FakeUpstreamState
 
+    def wait_before_read(self, event: str, info: dict) -> None:
+        """HTTPX trace: start the read timeout only once the fake has received the POST."""
+        if event == "http11.receive_response_headers.started":
+            assert self.state.started.wait(5), "request did not reach the slow upstream"
+
 
 @pytest.fixture(scope="session")
 def fake_upstream() -> Iterator[FakeUpstream]:
@@ -82,6 +87,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Children first, so DELETE works on SQLite without cascades.
 ALL_TABLES = (
+    "customer_policies",
     "gateway_models",
     "model_price_versions",
     "model_gate_groups",
@@ -197,6 +203,32 @@ class Db:
 
     def verify(self) -> list:
         return self.balances(lambda b: b.verify())
+
+    def legacy_key(self) -> IssuedKey:
+        """Seed pre-0009 schemas without querying the future policy table."""
+        from app.core.keys import generate_key
+        from app.db.models import ApiKey
+
+        cid = self.create_customer()
+        k = generate_key()
+
+        async def add(repo):
+            async with repo._sessions.begin() as session:
+                row = ApiKey(
+                    customer_id=cid,
+                    name="legacy",
+                    key_hash=k.key_hash,
+                    key_prefix=k.prefix,
+                    key_last4=k.last4,
+                    allowed_models=["*"],
+                    rpm_limit=10000,
+                    concurrency_limit=1000,
+                )
+                session.add(row)
+                await session.flush()
+                return IssuedKey(k.plaintext, row.id, cid)
+
+        return self.run(add)
 
     def issue_key(
         self,

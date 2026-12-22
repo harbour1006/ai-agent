@@ -140,6 +140,34 @@ class UserInvitation(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class CustomerPolicy(Base):
+    __tablename__ = "customer_policies"
+    __table_args__ = (
+        CheckConstraint(
+            "rpm_limit > 0 AND concurrency_limit > 0 AND max_keys > 0 AND revision > 0",
+            name="ck_policy_limits",
+        ),
+    )
+    customer_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("customers.id"), primary_key=True)
+    allowed_models: Mapped[list[str]] = mapped_column(StringList)
+    self_service: Mapped[bool]
+    rpm_limit: Mapped[int]
+    concurrency_limit: Mapped[int]
+    max_keys: Mapped[int]
+    revision: Mapped[int]
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    def permits(self, models, rpm, concurrency):
+        return (
+            rpm <= self.rpm_limit
+            and concurrency <= self.concurrency_limit
+            and "*" not in models
+            and {x.lower() for x in models} <= {x.lower() for x in self.allowed_models}
+        )
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     __table_args__ = (

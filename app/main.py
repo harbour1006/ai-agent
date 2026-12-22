@@ -13,8 +13,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import admin, auth, chat, health, models, topups
-from app.api.admin import catalog, funds, reads, writes
+from app.api import access_policy, admin, auth, chat, console, health, models, topups
+from app.api.admin import catalog, funds, insights, reads, writes
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
 from app.core.auth import Authenticator
@@ -99,7 +99,9 @@ def create_app(
                 client=client,
                 router=ModelRouter(resolved.models or []),
                 repo=repo,
-                authenticator=Authenticator(repo, resolved.last_used_update_interval_seconds),
+                authenticator=Authenticator(
+                    repo, resolved.last_used_update_interval_seconds, alerter=alerter
+                ),
                 rate_limiter=rate_limiter or SlidingWindowRateLimiter(),
                 gate=gate or InMemoryConcurrencyGate(),
                 key_limiter=KeyConcurrencyLimiter(),
@@ -131,7 +133,10 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
+    app.include_router(access_policy.router)
+    app.include_router(console.router)
     app.include_router(funds.router)
+    app.include_router(insights.router)
     app.include_router(catalog.router)
     app.include_router(reads.router)
     app.include_router(writes.router)

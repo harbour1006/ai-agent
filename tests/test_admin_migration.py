@@ -33,7 +33,7 @@ def test_admin_migration(db: Db):
     command.downgrade(config, "0006")
     try:
         db.run(add_actor)
-        issued = db.issue_key()
+        issued = db.legacy_key()
         balance = db.balance(issued.customer_id)
         ledger = [entry.id for entry in db.ledger(issued.customer_id)]
     finally:

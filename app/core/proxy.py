@@ -1,6 +1,6 @@
 """Relay of POST /v1/chat/completions to the upstream (STAGE-1 T1.3, STAGE-2, STAGE-3).
 
-Admission, in order: API key -> model route -> key whitelist -> key RPM -> key concurrency ->
+Admission, in order: API key -> model route -> whitelist -> shared and key RPM/concurrency ->
 balance hold (402) -> upstream concurrency gate (fair queue). Whatever is acquired is released
 on every path, and every request that got a hold leaves exactly one usage record and is settled
 against its hold (app/core/metering.py, app/core/billing.py).
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import anyio
 import httpx
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
@@ -148,7 +148,11 @@ async def handle_chat_completions(request: Request, ctx: ProxyContext) -> Respon
 async def _handle(
     request: Request, ctx: ProxyContext, log: AccessLog, start: float, principal: Principal
 ) -> Response:
-    body = await request.body()
+    try:
+        body = await request.body()
+    except ClientDisconnect:
+        # The peer left during authentication or upload, before admission or a hold.
+        return _client_disconnected(log, start)
     try:
         payload = json.loads(body)
     except ValueError:
@@ -196,14 +200,33 @@ async def _handle(
             ),
         )
 
+    # Body reads and catalogue access may have waited across revocation or publication.
+    try:
+        current = await ctx.authenticator.lookup(principal.key_hash)
+    except GatewayError as exc:
+        return _reject(log, start, exc)
+    if current is None:
+        return _reject(log, start, invalid_api_key())
+    principal = current
     if not principal.allows(route.id):
         return _reject(log, start, model_not_allowed(model))
-    decision = ctx.rate_limiter.hit(principal.key_id, principal.rpm_limit)
+    decision = ctx.rate_limiter.admit(
+        principal.key_id, principal.rpm_limit, principal.customer_id, principal.customer_rpm
+    )
     if not decision.allowed:
+        if decision.customer:
+            return _reject(
+                log,
+                start,
+                GatewayError(
+                    429,
+                    "Customer RPM exceeded.",
+                    "rate_limit_error",
+                    "customer_rate_limit_exceeded",
+                    {"Retry-After": str(decision.retry_after_seconds)},
+                ),
+            )
         return _reject(log, start, rate_limit_exceeded(decision.retry_after_seconds))
-    if not ctx.key_limiter.try_acquire(principal.key_id, principal.concurrency_limit):
-        return _reject(log, start, concurrency_limit_exceeded())
-
     # The body is changed only for a public id that differs from the upstream name, and to add
     # max_tokens when the client sent none (STAGE-4 decision 3).
     model_rewrite = route.upstream_model if route.upstream_model.lower() != model.lower() else None
@@ -212,20 +235,36 @@ async def _handle(
     prepared = prepare_request(body, payload, route, model_rewrite)
     body = prepared.body
     hold_micro = hold_amount_micro(body, prepared.hold_tokens_out, route)
+    shared = ("customer", principal.customer_id)
+    if not ctx.key_limiter.try_acquire(principal.key_id, principal.concurrency_limit):
+        return _reject(log, start, concurrency_limit_exceeded())
+    if not ctx.key_limiter.try_acquire(shared, principal.customer_concurrency):
+        ctx.key_limiter.release(principal.key_id)
+        return _reject(
+            log,
+            start,
+            GatewayError(
+                429,
+                "Customer concurrency exceeded.",
+                "rate_limit_error",
+                "customer_concurrency_limit_exceeded",
+                {"Retry-After": "1"},
+            ),
+        )
+    admission = Admission(ctx.key_limiter, principal.key_id, shared)
     log.hold_micro = hold_micro
     try:
         held = await ctx.settler.hold(log.request_id, principal.customer_id, hold_micro)
     except BaseException:
-        ctx.key_limiter.release(principal.key_id)
+        admission.release()
         raise
     if not held.ok:
-        ctx.key_limiter.release(principal.key_id)
+        admission.release()
         log.available_micro = held.available_micro
         return _reject(log, start, insufficient_quota())
     # From here the access log line is written after settlement (it carries the charge).
     log.defer()
 
-    admission = Admission(ctx.key_limiter, principal.key_id)
     meter = Meter(
         request_id=log.request_id,
         customer_id=principal.customer_id,
@@ -294,9 +333,18 @@ async def _admit_and_forward(
         return _client_disconnected(log, start)
     log.gate_outcome = "queued" if slot.waited else "passed"
     # The key may have been revoked while we were queued: check again before forwarding.
-    if slot.waited and not await ctx.repo.is_key_usable(principal.key_id):
-        meter.outcome = metering.KEY_REVOKED
-        return _reject(log, start, invalid_api_key())
+    if slot.waited:
+        try:
+            refreshed = await ctx.authenticator.lookup(principal.key_hash)
+        except GatewayError as exc:
+            meter.outcome = metering.ROUTE_CHANGED
+            return _reject(log, start, exc)
+        if not refreshed:
+            meter.outcome = metering.KEY_REVOKED
+            return _reject(log, start, invalid_api_key())
+        if not refreshed.allows(route.id):
+            meter.outcome = metering.ROUTE_CHANGED
+            return _reject(log, start, model_not_allowed(route.id))
 
     if isinstance(route, catalog.Snapshot):
         try:

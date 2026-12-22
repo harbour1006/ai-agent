@@ -29,6 +29,7 @@ def register_operations(groups):
     review.add_argument("finding_id", type=UUID)
     review.add_argument("--operator", required=True)
     review.add_argument("--reason", required=True)
+    review.add_argument("--conclusion", choices=("follow_up", "no_adjustment"), default="follow_up")
 
 
 async def run_operation(args, url):
@@ -48,7 +49,12 @@ async def run_operation(args, url):
             result = await show(sessions, args.run_id, env)
         elif args.action == "review":
             result = await review(
-                sessions, args.finding_id, env, validate_operator(args.operator), args.reason
+                sessions,
+                args.finding_id,
+                env,
+                validate_operator(args.operator),
+                args.reason,
+                args.conclusion,
             )
         else:
             day = args.date or datetime.now(BEIJING).date() - timedelta(days=1)

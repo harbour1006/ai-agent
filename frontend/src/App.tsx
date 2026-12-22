@@ -1,11 +1,11 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { WalletOutlined, FileTextOutlined, ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined } from '@ant-design/icons'
+import { WalletOutlined, FileTextOutlined, ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined, BarChartOutlined, PieChartOutlined, AuditOutlined, FileSearchOutlined } from '@ant-design/icons'
 import { Alert, Avatar, Button, Drawer, Result, Spin } from 'antd'
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, expiredEvent, type User } from './api'
 import { Auth } from './Auth'
-import { Brand, Core } from './Brand'
+import { Brand } from './Brand'
 
 import styles from './App.module.css'
 
@@ -17,6 +17,16 @@ const Funds = lazy(() => import('./Funds'))
 const funds = '/admin/funds'
 const orders = '/admin/orders'
 const Catalog = lazy(() => import('./Catalog'))
+const Usage = lazy(() => import('./Usage'))
+const Reports = lazy(() => import('./Reports'))
+const Reconciliation = lazy(() => import('./Reconciliation'))
+const Audit = lazy(() => import('./Audit'))
+const usage = '/admin/usage'
+const reports = '/admin/reports'
+const balances = '/admin/balances'
+const reconciliation = '/admin/reconciliation'
+const audit = '/admin/audit'
+const insightPaths = [usage, reports, balances, reconciliation, audit]
 const catalogPages = [
   { view: 'models', label: '模型管理', icon: <ClusterOutlined /> },
   { view: 'prices', label: '价格管理', icon: <DollarOutlined /> },
@@ -25,11 +35,11 @@ const catalogPages = [
 const customers = '/admin/customers'
 const keys = '/admin/api-keys'
 const customerPath = /^\/admin\/customers\/([a-f0-9-]{36})$/i
-const roles = { super_admin: '超级管理员', operator: '运营管理员', finance: '财务管理员', customer: '客户' }
 const security = '/account/security'
 const management = ['/admin/users', '/admin/invitations']
 const home = (user: User) => user.role === 'customer' ? '/console' : '/admin'
 const canManage = (user: User) => ['super_admin', 'operator'].includes(user.role) && user.permissions.includes('manage_users')
+const isFinancial = (user: User) => user.role === 'super_admin' || user.role === 'finance'
 const display = (user: User) => user.display_name || user.username
 const title = (user: User) => user.role === 'customer' ? '客户工作区' : '运营首页'
 
@@ -53,30 +63,25 @@ function Retry({ retry }: { retry: () => void }) {
   return <Result status="warning" title="暂时无法连接服务" extra={<Button onClick={retry}>重试</Button>} />
 }
 
-function Workspace({ user }: { user: User }) {
-  const workspace = useQuery({
-    queryKey: ['workspace', user.id],
-    queryFn: () => api<User>(`/api${home(user)}/workspace`),
+const Console = lazy(() => import('./Console'))
+const consolePages = [
+  { path: '/console/models', label: '模型与售价', icon: <ClusterOutlined /> },
+  { path: '/console/api-keys', label: 'API Key 管理', icon: <KeyOutlined /> },
+  { path: '/console/usage', label: '用量与消费', icon: <BarChartOutlined /> },
+  { path: '/console/funds', label: '资金流水', icon: <WalletOutlined /> },
+  { path: '/console/orders', label: '订单与充值', icon: <FileTextOutlined /> },
+  { path: '/console/guide', label: '接入指引', icon: <ApiOutlined /> },
+]
+
+function CustomerWorkspace({user}: {user: User}) {
+  const identity = useQuery({
+    queryKey: ['workspace', user.id, user.customer_id],
+    queryFn: ({signal}) => api<User>('/api/console/workspace', undefined, {signal}),
   })
-  if (workspace.isPending) return <Loading />
-  if (workspace.error instanceof ApiError && workspace.error.status === 403) return <Failure forbidden />
-  const me = workspace.data
-  if (workspace.isError || me?.id !== user.id) return <Retry retry={workspace.refetch} />
-  return <>
-    <section className={styles.welcome}>
-      <div><div className={styles.kicker}>{roles[me.role]}</div><h1>{title(me)}</h1><p>你好，{display(me)}</p></div>
-      <Core />
-    </section>
-    <section className={styles.panel}>
-      <h2>当前账号</h2>
-      <dl>
-        {me.role === 'customer' && <div><dt>所属客户</dt><dd>{me.customer_name || me.customer_id}</dd></div>}
-        <div><dt>用户名</dt><dd>{me.username}</dd></div>
-        <div><dt>邮箱</dt><dd>{me.email}</dd></div>
-        <div><dt>最近登录（北京时间）</dt><dd>{me.last_login_at ? new Date(me.last_login_at).toLocaleString('zh-CN', {timeZone:'Asia/Shanghai'}) : '暂无记录'}</dd></div>
-      </dl>
-    </section>
-  </>
+  if (identity.isPending) return <Loading />
+  if (identity.error instanceof ApiError && identity.error.status === 403) return <Failure forbidden />
+  if (identity.isError || identity.data.id !== user.id || identity.data.customer_id !== user.customer_id) return <Retry retry={identity.refetch} />
+  return <Console user={identity.data} />
 }
 
 function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }) {
@@ -99,6 +104,7 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
   const nav = <nav className={styles.nav}>
     <Brand />
     <NavLink end onClick={() => setOpen(false)} to={home(user)}><AppstoreOutlined />{title(user)}</NavLink>
+    {user.role === 'customer' && consolePages.map(({path,label,icon}) => <NavLink key={path} to={path} onClick={() => setOpen(false)}>{icon}{label}</NavLink>)}
     {user.role !== 'customer' && <NavLink onClick={() => setOpen(false)} to={customers}><BankOutlined />客户管理</NavLink>}
     {user.role !== 'customer' && <>
       <NavLink onClick={() => setOpen(false)} to={funds}><WalletOutlined />资金管理</NavLink>
@@ -110,15 +116,28 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
       <NavLink onClick={() => setOpen(false)} to="/admin/invitations"><MailOutlined />邀请管理</NavLink>
     </>}
     {pages.map(({ view, label, icon }) => <NavLink key={view} onClick={() => setOpen(false)} to={`/admin/${view}`}>{icon}{label}</NavLink>)}
+    {user.role !== 'customer' && <>
+      <NavLink onClick={() => setOpen(false)} to={usage}><BarChartOutlined />用量查询</NavLink>
+      <NavLink onClick={() => setOpen(false)} to={reports}><PieChartOutlined />经营报表</NavLink>
+      {isFinancial(user) && <NavLink onClick={() => setOpen(false)} to={balances}><DollarOutlined />上游余额</NavLink>}
+      <NavLink onClick={() => setOpen(false)} to={reconciliation}><AuditOutlined />对账管理</NavLink>
+      {isFinancial(user) && <NavLink onClick={() => setOpen(false)} to={audit}><FileSearchOutlined />审计查询</NavLink>}
+    </>}
     <NavLink onClick={() => setOpen(false)} to={security}><SafetyOutlined />账号安全</NavLink>
   </nav>
   let content
   const customerId = customerPath.exec(pathname)?.[1]
-  if (pathname === home(user)) content = user.role === 'customer' ? <Workspace user={user} /> : <Overview user={user} />
+  if (user.role === 'customer' && (pathname === '/console' || consolePages.some(p => p.path === pathname))) content = <CustomerWorkspace key={pathname} user={user} />
+  else if (pathname === '/admin' && user.role !== 'customer') content = <Overview user={user} />
   else if ((pathname === customers || customerId) && user.role !== 'customer') content = <Customers key={pathname} user={user} customerId={customerId} />
   else if ((pathname === funds || pathname === orders) && user.role !== 'customer') content = <Funds key={pathname} user={user} orders={pathname === orders} />
   else if (catalog) content = <Catalog key={pathname} user={user} {...catalog} />
   else if (pathname === keys && canManage(user)) content = <ApiKeys user={user} />
+  else if (pathname === usage && user.role !== 'customer') content = <Usage user={user} />
+  else if (pathname === reports && user.role !== 'customer') content = <Reports key="reports" user={user} initialTab="report" />
+  else if (pathname === balances && isFinancial(user)) content = <Reports key="balances" user={user} initialTab="balances" />
+  else if (pathname === reconciliation && user.role !== 'customer') content = <Reconciliation user={user} />
+  else if (pathname === audit && isFinancial(user)) content = <Audit user={user} />
   else if (pathname === security) content = <Auth action="change-password" onDone={(_, notice) => leave(notice)} />
   else if (management.includes(pathname) && canManage(user)) {
     content = <Management key={pathname} user={user} view={pathname === management[0] ? 'users' : 'invitations'} />
@@ -156,13 +175,20 @@ function Protected() {
       navigate('/login', {replace:true})
     }
     window.addEventListener(expiredEvent, expire)
-    return () => window.removeEventListener(expiredEvent, expire)
+    function restore(event: PageTransitionEvent) {
+      if (event.persisted) window.location.reload()
+    }
+    window.addEventListener('pageshow', restore)
+    return () => {
+      window.removeEventListener(expiredEvent, expire)
+      window.removeEventListener('pageshow', restore)
+    }
   }, [client, navigate])
   if (me.isPending) return <Loading />
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate replace to="/login" />
   if (me.isError) return <Retry retry={me.refetch} />
   if (pathname === '/') return <Navigate replace to={home(me.data)} />
-  return <Private key={me.data.id} user={me.data} leave={notice => {
+  return <Private key={`${me.data.role}:${me.data.id}:${me.data.customer_id}`} user={me.data} leave={notice => {
     client.clear()
     navigate('/login', {replace:true, state: notice})
   }} />
@@ -182,6 +208,6 @@ export default function App({ initialToken }: { initialToken?: string }) {
         navigate(user ? home(user) : '/login', {replace:true, state: notice})
       }} />
   }
-  if (!['/', '/admin', '/console', security, customers, keys, funds, orders, ...management, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
+  if (!['/', '/admin', '/console', ...consolePages.map(p => p.path), security, customers, keys, funds, orders, ...management, ...insightPaths, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
   return <Protected />
 }

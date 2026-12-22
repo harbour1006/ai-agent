@@ -164,10 +164,7 @@ def _read(path: Path) -> dict:
     return data
 
 
-def _pages(day: date, folder: Path, single: Path | None) -> list[UpstreamDetail]:
-    if folder.is_symlink():
-        raise InputError("unsafe import directory")
-    manifest = _read(folder / "manifest.json")
+def _parse_manifest(day: date, manifest: dict, single: Path | None = None) -> tuple[int, list[str]]:
     if (
         set(manifest) != {"date", "scope", "complete", "total", "pages"}
         or manifest["date"] != day.isoformat()
@@ -182,7 +179,6 @@ def _pages(day: date, folder: Path, single: Path | None) -> list[UpstreamDetail]
     if single is not None and pages != [single.name]:
         raise InputError("single file must be the only manifest page")
     seen = set()
-    details = []
     for name in pages:
         if (
             not isinstance(name, str)
@@ -192,7 +188,13 @@ def _pages(day: date, folder: Path, single: Path | None) -> list[UpstreamDetail]
         ):
             raise InputError("unsafe or repeated page name")
         seen.add(name)
-        items = detail_items(_read(folder / name), expected_total=total)
+    return total, pages
+
+
+def _collect_details(day: date, total: int, pages: list[str], page_data) -> list[UpstreamDetail]:
+    details = []
+    for name in pages:
+        items = detail_items(page_data(name), expected_total=total)
         if not items and (total or len(pages) != 1):
             raise InputError("unexpected empty page")
         details.extend(_detail(item, day) for item in items)
@@ -200,6 +202,47 @@ def _pages(day: date, folder: Path, single: Path | None) -> list[UpstreamDetail]
     if len(details) != total:
         raise InputError("record count differs from manifest total")
     return details
+
+
+def _pages(day: date, folder: Path, single: Path | None) -> list[UpstreamDetail]:
+    if folder.is_symlink():
+        raise InputError("unsafe import directory")
+    manifest = _read(folder / "manifest.json")
+    total, pages = _parse_manifest(day, manifest, single)
+    return _collect_details(day, total, pages, lambda name: _read(folder / name))
+
+
+def _read_text(text: str) -> dict:
+    try:
+        data = json.loads(text, object_pairs_hook=_object)
+    except InputError:
+        raise
+    except (ValueError, RecursionError):
+        raise InputError("unreadable or malformed day export") from None
+    if not isinstance(data, dict):
+        raise InputError("expected JSON object")
+    return data
+
+
+def load_day_upload(
+    day: date, manifest_text: str, page_texts: dict[str, str]
+) -> tuple[list[UpstreamDetail], str]:
+    """Parse a web upload in memory with the same rules and digest as the daily CLI."""
+    try:
+        manifest = _read_text(manifest_text)
+        total, pages = _parse_manifest(day, manifest)
+        if set(page_texts) != set(pages):
+            raise InputError("uploaded pages differ from manifest")
+        details = _collect_details(day, total, pages, lambda name: _read_text(page_texts[name]))
+    except InputError:
+        raise
+    except (OSError, ValueError, OverflowError, RecursionError):
+        raise InputError("unreadable or malformed day export") from None
+    rows = [asdict(d) for d in sorted(details, key=lambda d: d.request_id)]
+    canonical = json.dumps(
+        [day.isoformat(), rows], default=datetime.isoformat, sort_keys=True, separators=(",", ":")
+    )
+    return details, hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def load_day(

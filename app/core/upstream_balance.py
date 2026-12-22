@@ -26,6 +26,7 @@ async def record_snapshot(
     balance_micro: int,
     observed_at: datetime,
     operator: str,
+    source: str = "cli",
 ) -> UUID:
     operator = validate_operator(operator)
     if not 0 <= balance_micro < 2**63:
@@ -50,6 +51,7 @@ async def record_snapshot(
                 "account": account,
                 "observed_at": snapshot.observed_at.isoformat(),
                 "balance_micro": balance_micro,
+                "source": source,
             },
         )
     )

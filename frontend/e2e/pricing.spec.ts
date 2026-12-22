@@ -144,6 +144,16 @@ for (const [username,role] of [['operator','运营管理员'],['finance','财务
     await expect(actor.getByText('订单列表')).toBeVisible()
     await expect(actor.getByText('支付通知')).toHaveCount(username==='operator'?0:1)
     expect((await actor.request.get('/api/admin/payment-callbacks')).status()).toBe(username==='operator'?403:200)
+    const {items} = await (await actor.request.get('/api/admin/customers')).json()
+    const cid = items[0].id
+    await actor.goto(`/admin/customers/${cid}`)
+    await expect(actor.getByText('查看资金账户')).toBeVisible()
+    await expect(actor.getByText('授权与总限额')).toHaveCount(username==='operator'?1:0)
+    await expect(actor.getByText('编辑授权策略')).toHaveCount(0)
+    expect((await actor.request.get(`/api/admin/customers/${cid}/access-policy`)).status()).toBe(username==='operator'?200:403)
+    await actor.goto('/console/usage')
+    await expect(actor.getByText('无访问权限')).toBeVisible()
+    expect((await actor.request.get('/api/console/usage')).status()).toBe(403)
     await actor.close()
   })
 }

@@ -150,9 +150,9 @@ class KeyConcurrencyLimiter:
     def __init__(self) -> None:
         self._counts: dict[Hashable, int] = {}
 
-    def try_acquire(self, key: Hashable, limit: int) -> bool:
+    def try_acquire(self, key: Hashable, limit: int | None) -> bool:
         count = self._counts.get(key, 0)
-        if count >= limit:
+        if limit is not None and count >= limit:
             return False
         self._counts[key] = count + 1
         return True
@@ -175,9 +175,12 @@ class Admission:
     disconnect, upstream error, timeout, any exception).
     """
 
-    def __init__(self, key_limiter: KeyConcurrencyLimiter, key: Hashable) -> None:
+    def __init__(
+        self, key_limiter: KeyConcurrencyLimiter, key: Hashable, shared: Hashable | None = None
+    ) -> None:
         self._key_limiter = key_limiter
         self._key = key
+        self._shared = shared
         self.slot: GateSlot | None = None
         self._released = False
 
@@ -188,3 +191,5 @@ class Admission:
         if self.slot is not None:
             self.slot.release()
         self._key_limiter.release(self._key)
+        if self._shared is not None:
+            self._key_limiter.release(self._shared)

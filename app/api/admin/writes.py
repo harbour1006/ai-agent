@@ -79,6 +79,10 @@ async def _operation(request: Request):
     except NotFoundError:
         raise missing() from None
     except ManagementConflict as exc:
+        if str(exc) == "customer_policy_conflict":
+            raise GatewayError(
+                409, "超出客户授权或有效 Key 数量上限", "invalid_request_error", str(exc)
+            ) from None
         message = "客户已停用" if str(exc) == "customer_disabled" else "此 Key 已吊销"
         raise GatewayError(409, message, "invalid_request_error", str(exc)) from None
     except (SQLAlchemyError, RuntimeError):

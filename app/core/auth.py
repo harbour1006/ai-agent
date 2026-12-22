@@ -11,8 +11,10 @@ import time
 import uuid
 from collections.abc import Callable
 
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import Headers
 
+from app.core.alerts import Alerter
 from app.core.errors import GatewayError
 from app.core.keys import hash_key
 from app.db.repo import Principal, Repository
@@ -40,8 +42,11 @@ class Authenticator:
         repo: Repository,
         last_used_interval: float,
         clock: Callable[[], float] = time.monotonic,
+        *,
+        alerter: Alerter | None = None,
     ) -> None:
         self._repo = repo
+        self._alerter = alerter
         self._interval = last_used_interval
         self._clock = clock
         self._last_touch: dict[uuid.UUID, float] = {}
@@ -50,11 +55,23 @@ class Authenticator:
         token = bearer_token(headers)
         # Hash even empty / malformed tokens so every failure takes the same path.
         digest = hash_key(token)
-        principal = await self._repo.find_principal(digest) if token else None
+        principal = await self.lookup(digest) if token else None
         if principal is None or not hmac.compare_digest(principal.key_hash, digest):
             raise invalid_api_key()
         await self._touch(principal.key_id)
         return principal
+
+    async def lookup(self, digest: str) -> Principal | None:
+        try:
+            return await self._repo.find_principal(digest)
+        except (SQLAlchemyError, ValueError, TypeError):
+            if self._alerter:
+                self._alerter.notify("customer_policy_unavailable", {})
+            else:
+                logger.error("customer_policy_unavailable")
+            raise GatewayError(
+                503, "Service temporarily unavailable.", "server_error", "policy_unavailable"
+            ) from None
 
     async def _touch(self, key_id: uuid.UUID) -> None:
         now = self._clock()

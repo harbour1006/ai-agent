@@ -1,3 +1,4 @@
+import AccessPolicy from './AccessPolicy'
 import { useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -217,6 +218,7 @@ function Detail({ user, id }: { user: User; id: string }) {
           <div><dt>可用余额（元）</dt><dd>{row.available}</dd></div>
         </dl>
       </section>
+      {writable(user) && <AccessPolicy user={user} customer={row} />}
       <section className={`${layout.panel} ${s.card}`}>
         <div className={layout.heading}><h2>用量与消费</h2>
           <form key={range || usage.data ? 'ready' : 'loading'} className={s.range} onSubmit={event => {

@@ -139,6 +139,7 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
             return Response(error, status_code=status, headers=fx.ERROR_HEADERS)
 
         if scenario == "slow_response":
+            state.started.set()
             deadline = asyncio.get_running_loop().time() + state.slow_seconds
             while asyncio.get_running_loop().time() < deadline:
                 if await request.is_disconnected():

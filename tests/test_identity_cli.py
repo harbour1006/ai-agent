@@ -151,7 +151,7 @@ def test_upgrade_preserves_business_data(db: Db, monkeypatch):
     config = _config(db.url)
     command.downgrade(config, "0005")
     try:
-        issued = db.issue_key()
+        issued = db.legacy_key()
         balance = db.balance(issued.customer_id)
         ledger = [entry.id for entry in db.ledger(issued.customer_id)]
     finally:

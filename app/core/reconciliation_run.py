@@ -76,7 +76,43 @@ async def execute(sessions, settings, day, operator, single=None):
     return result
 
 
-async def _save(sessions, settings, start, operator, rows, source, failure):
+async def execute_upload(
+    sessions,
+    settings,
+    day,
+    operator,
+    rows,
+    source,
+):
+    """Web path: rows are already fully validated; no filesystem paths are accepted."""
+    start = datetime.combine(day, time.min, BEIJING).astimezone(UTC)
+    try:
+        result, notice = await _save(
+            sessions, settings, start, operator, rows, source, None, audit_source="web"
+        )
+    except (OSError, SQLAlchemyError, TimeoutError):
+        await send_alert(
+            settings,
+            "reconciliation_unavailable",
+            dict(environment=settings.environment, date=str(day)),
+        )
+        raise
+    if notice:
+        await send_alert(
+            settings,
+            "reconciliation_" + result["status"],
+            dict(
+                environment=settings.environment,
+                date=str(day),
+                run_id=result["run_id"],
+                count=sum(notice.values()),
+                types=notice,
+            ),
+        )
+    return result
+
+
+async def _save(sessions, settings, start, operator, rows, source, failure, audit_source="cli"):
     env = settings.environment
     end = start + timedelta(days=1)
     async with sessions.begin() as session:
@@ -150,7 +186,14 @@ async def _save(sessions, settings, start, operator, rows, source, failure):
         # Chain revisions so a correction reverting to a previous state becomes current again.
         state = digest([env, start, source, RULES, summary])
         if previous and previous.summary.get("state_digest") == state:
-            record_audit(session, operator, "reconcile.reuse", "run", previous.id)
+            record_audit(
+                session,
+                operator,
+                "reconcile.reuse",
+                "run",
+                previous.id,
+                {"source": audit_source, "date": start.date().isoformat()},
+            )
             return report(previous), None
         summary["state_digest"] = state
         parent = previous.id if previous else None
@@ -180,7 +223,7 @@ async def _save(sessions, settings, start, operator, rows, source, failure):
             "reconcile.run",
             "run",
             run.id,
-            {"status": status, "count": len(findings)},
+            {"status": status, "count": len(findings), "source": audit_source},
             result=status,
         )
         unchanged = previous and previous.summary.get("issue_digest") == signature
@@ -232,8 +275,10 @@ async def show(sessions, run_id, env):
         )
 
 
-async def review(sessions, finding_id, env, operator, reason):
+async def review(sessions, finding_id, env, operator, reason, conclusion="follow_up", source="cli"):
     reason = reason.strip()
+    if conclusion not in ("follow_up", "no_adjustment"):
+        raise ValueError("invalid review conclusion")
     if not re.fullmatch(r"[\w .，。-]{1,160}", reason) or re.search(
         r"(?i)gw-|sk-|bearer|authorization", reason
     ):
@@ -250,6 +295,6 @@ async def review(sessions, finding_id, env, operator, reason):
             "reconcile.review",
             "finding",
             finding_id,
-            {"reason": reason, "run_id": str(run_id)},
+            {"reason": reason, "run_id": str(run_id), "conclusion": conclusion, "source": source},
         )
-        return {"reviewed": str(finding_id), "run_id": str(run_id)}
+        return {"reviewed": str(finding_id), "run_id": str(run_id), "conclusion": conclusion}

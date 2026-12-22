@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -30,6 +30,7 @@ from app.db.models import (
     BalanceHold,
     Customer,
     CustomerBalance,
+    CustomerPolicy,
     LedgerEntry,
     UsageRecord,
     User,
@@ -50,7 +51,13 @@ class Principal:
     rpm_limit: int
     concurrency_limit: int
 
+    customer_models: tuple[str, ...] | None = None
+    customer_rpm: int | None = None
+    customer_concurrency: int | None = None
+
     def allows(self, model_id: str) -> bool:
+        if self.customer_models is not None and model_id.lower() not in self.customer_models:
+            return False
         allowed = {m.lower() for m in self.allowed_models}
         return "*" in allowed or model_id.lower() in allowed
 
@@ -121,6 +128,12 @@ def key_settings(key: ApiKey) -> dict:
     }
 
 
+async def lock_key_writer(session):
+    # SQLite lacks row locks. The web paths already start an immediate transaction.
+    if session.get_bind().dialect.name == "sqlite":
+        await session.execute(text("BEGIN IMMEDIATE"))
+
+
 class Management:
     """Customer and key changes within the caller's transaction, shared by CLI and web."""
 
@@ -133,8 +146,7 @@ class Management:
         self, action: str, kind: str, target: uuid.UUID, details: dict | None = None
     ) -> None:
         if self.operator is not None:
-            if self.web:
-                details = {"source": "web", **(details or {})}
+            details = {"source": "web" if self.web else "cli", **(details or {})}
             audit.record_audit(self.session, self.operator, action, kind, target, details)
 
     async def customer(self, customer_id: uuid.UUID) -> Customer:
@@ -211,6 +223,17 @@ class Management:
     ) -> tuple[ApiKey, str]:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
         await self.active_customer(customer_id)
+        policy = await self.session.get(CustomerPolicy, customer_id)
+        if policy:
+            count = await self.session.scalar(
+                select(func.count(ApiKey.id)).where(
+                    ApiKey.customer_id == customer_id, ApiKey.status == KEY_ACTIVE
+                )
+            )
+            if count >= policy.max_keys or not policy.permits(
+                allowed_models, rpm_limit, concurrency_limit
+            ):
+                raise ManagementConflict("customer_policy_conflict")
         new = generate_key()
         key = ApiKey(
             customer_id=customer_id,
@@ -246,7 +269,7 @@ class Management:
             key.revoked_at = utcnow()
             self._audit("key.revoke", "key", key_id)
 
-    def update_key(
+    async def update_key(
         self,
         key: ApiKey,
         *,
@@ -254,6 +277,13 @@ class Management:
         concurrency_limit: int | None = None,
         allowed_models: list[str] | None = None,
     ) -> ApiKey:
+        policy = await self.session.get(CustomerPolicy, key.customer_id)
+        if policy and not policy.permits(
+            allowed_models if allowed_models is not None else key.allowed_models,
+            rpm_limit or key.rpm_limit,
+            concurrency_limit or key.concurrency_limit,
+        ):
+            raise ManagementConflict("customer_policy_conflict")
         before = key_settings(key)
         changes = {}
         if rpm_limit is not None:
@@ -279,8 +309,9 @@ class Repository:
 
     async def find_principal(self, key_hash: str) -> Principal | None:
         stmt = (
-            select(ApiKey)
+            select(ApiKey, CustomerPolicy)
             .join(Customer, Customer.id == ApiKey.customer_id)
+            .outerjoin(CustomerPolicy, CustomerPolicy.customer_id == Customer.id)
             .where(
                 ApiKey.key_hash == key_hash,
                 ApiKey.status == KEY_ACTIVE,
@@ -288,10 +319,14 @@ class Repository:
             )
         )
         async with self._sessions() as session:
-            key = (await session.execute(stmt)).scalar_one_or_none()
-        if key is None:
+            row = (await session.execute(stmt)).one_or_none()
+        if row is None:
             return None
+        key, policy = row
         return Principal(
+            customer_models=tuple(m.lower() for m in policy.allowed_models) if policy else None,
+            customer_rpm=policy.rpm_limit if policy else None,
+            customer_concurrency=policy.concurrency_limit if policy else None,
             key_id=key.id,
             customer_id=key.customer_id,
             key_hash=key.key_hash,
@@ -350,6 +385,7 @@ class Repository:
     ) -> tuple[ApiKey, str]:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
         async with self._sessions.begin() as session:
+            await lock_key_writer(session)
             changes = Management(session, operator)
             return await changes.issue_key(
                 customer_id, name, allowed_models, rpm_limit, concurrency_limit
@@ -377,8 +413,9 @@ class Repository:
         operator: str | None = None,
     ) -> ApiKey:
         async with self._sessions.begin() as session:
+            await lock_key_writer(session)
             changes = Management(session, operator)
-            return changes.update_key(
+            return await changes.update_key(
                 await changes.editable_key(key_id),
                 rpm_limit=rpm_limit,
                 concurrency_limit=concurrency_limit,

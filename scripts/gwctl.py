@@ -402,9 +402,10 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
             if config.model_config_source == "database":
                 from app.core.catalog import CHANNEL, read_rows
                 from app.db.models import ModelChannel
-                from app.db.repo import Management
+                from app.db.repo import Management, lock_key_writer
 
                 async with sessions.begin() as db:
+                    await lock_key_writer(db)
                     await db.get(ModelChannel, CHANNEL, with_for_update=True)
                     try:
                         rows = await read_rows(db, Settings(database_url=url))
@@ -422,7 +423,7 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
                             args.customer, args.name, args.models, args.rpm, args.concurrency
                         )
                     else:
-                        key = changes.update_key(
+                        key = await changes.update_key(
                             key,
                             rpm_limit=args.rpm,
                             concurrency_limit=args.concurrency,

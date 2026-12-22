@@ -180,36 +180,49 @@ class Payments:
                     if existing.amount_micro != micro:
                         raise _invalid("idempotency_conflict", 409)
                     return existing
-            now = utcnow()
-            order = TopupOrder(
-                customer_id=customer_id,
-                key_id=key_id,
-                amount_micro=micro,
-                currency="CNY",
-                channel="mock",
-                merchant=self.channel.merchant,
-                status="pending",
-                transaction_id=None,
-                idempotency_key=digest,
-                created_at=now,
-                expires_at=now + timedelta(minutes=30),
-                paid_at=None,
-                credited_at=None,
-                closed_at=None,
+            return await self.create_in_session(
+                session, customer_id, key_id, micro, digest, operator, source="cli"
             )
-            session.add(order)
-            await session.flush()
-            self.channel.create(session, order)
-            if operator is not None:
-                record_audit(
-                    session,
-                    operator,
-                    "topup.create",
-                    "topup_order",
-                    order.id,
-                    {"customer_id": str(customer_id), "amount_micro": micro, "channel": "mock"},
-                )
-            return order
+
+    async def create_in_session(
+        self, session, customer_id, key_id, micro, digest, operator, *, source
+    ):
+        """After customer lock, validation and caller-specific idempotency check."""
+        now = utcnow()
+        order = TopupOrder(
+            customer_id=customer_id,
+            key_id=key_id,
+            amount_micro=micro,
+            currency="CNY",
+            channel="mock",
+            merchant=self.channel.merchant,
+            status="pending",
+            transaction_id=None,
+            idempotency_key=digest,
+            created_at=now,
+            expires_at=now + timedelta(minutes=30),
+            paid_at=None,
+            credited_at=None,
+            closed_at=None,
+        )
+        session.add(order)
+        await session.flush()
+        self.channel.create(session, order)
+        if operator is not None:
+            record_audit(
+                session,
+                operator,
+                "topup.create",
+                "topup_order",
+                order.id,
+                {
+                    "customer_id": str(customer_id),
+                    "amount_micro": micro,
+                    "channel": "mock",
+                    **({"source": "web"} if source == "web" else {}),
+                },
+            )
+        return order
 
     async def get(self, order_id: UUID, customer_id: UUID | None = None) -> TopupOrder:
         async with self._transaction(write=False) as session:

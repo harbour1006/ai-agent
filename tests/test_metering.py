@@ -175,7 +175,11 @@ def test_nonstream_disconnect_is_free_but_reconciled(
         gateway.client(timeout=httpx.Timeout(10, read=0.3)) as client,
         pytest.raises(httpx.ReadTimeout),
     ):
-        client.post(URL, json=chat_body(model="fake-slow_response"))
+        client.post(
+            URL,
+            json=chat_body(model="fake-slow_response"),
+            extensions={"trace": fake_upstream.wait_before_read},
+        )
     assert fake_upstream.state.cancelled.wait(5)
     r = only_record(db)
     assert r.outcome == "client_disconnected" and r.amount == D0

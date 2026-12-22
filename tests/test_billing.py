@@ -287,7 +287,9 @@ async def test_concurrent_holds_never_exceed_balance(
     assert await asyncio.to_thread(db.verify) == []
 
 
-async def test_no_overcharge_no_missed_charge_under_load(gateway_factory, db: Db) -> None:
+async def test_no_overcharge_no_missed_charge_under_load(
+    gateway_factory, db: Db, monkeypatch
+) -> None:
     """200 concurrent quick requests from 5 keys; the money runs out halfway."""
     _postgres_only(db)
     gateway = gateway_factory(gate_default_concurrency=32)
@@ -296,6 +298,25 @@ async def test_no_overcharge_no_missed_charge_under_load(gateway_factory, db: Db
     initial = 100 * hold
     customer = db.create_customer(balance_micro=initial)
     keys = [db.issue_key(customer_id=customer) for _ in range(5)]
+    # One real charge is far smaller than its hold. Synchronize the first 101
+    # committed attempts before serving the fake responses: otherwise a fast
+    # completion can release enough money for every request to pass. Keep the
+    # remaining attempts racing with settlement; never simulate a DB result.
+    barrier = asyncio.Event()
+    attempts = 0
+    original_hold = gateway.proxy.settler.hold
+
+    async def synchronized_hold(*args):
+        nonlocal attempts
+        result = await original_hold(*args)
+        attempts += 1
+        if attempts == 101:
+            barrier.set()
+        async with asyncio.timeout(15):
+            await barrier.wait()
+        return result
+
+    monkeypatch.setattr(gateway.proxy.settler, "hold", synchronized_hold)
     clients = [gateway.async_client(k.plaintext) for k in keys]
     try:
         responses = await asyncio.gather(
@@ -308,6 +329,7 @@ async def test_no_overcharge_no_missed_charge_under_load(gateway_factory, db: Db
         await asyncio.gather(*(c.aclose() for c in clients))
     ok = sum(r.status_code == 200 for r in responses)
     refused = sum(r.status_code == 402 for r in responses)
+    assert attempts == 200
     assert ok + refused == 200 and ok >= 100 and refused > 0
     records = await asyncio.to_thread(db.wait_records, ok, 15)
     assert len(records) == ok  # every admitted request recorded...

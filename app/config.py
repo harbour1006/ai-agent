@@ -120,6 +120,8 @@ class Settings(DatabaseSettings):
     # Public models; loaded from MODELS_FILE (config/models.yaml) unless given directly.
     models_file: Path = DEFAULT_MODELS_FILE
     models: list[ModelConfig] | None = None
+    # Stage 4 billing verification cutoff and Stage 7 reconciliation cutoff.
+    billing_effective_at: AwareDatetime | None = None
 
     # Timeouts in seconds (STAGE-1-TASKS.md behaviour 6).
     connect_timeout: float = 5.0
@@ -168,6 +170,21 @@ class Settings(DatabaseSettings):
     settlement_journal_path: Path = Path("var/settlement_journal.jsonl")
     app_env: str = ""
     web_origin: str = "https://localhost"
+    console_api_base_url: str = ""
+
+    @field_validator("console_api_base_url")
+    @classmethod
+    def public_gateway(cls, value):
+        from urllib.parse import urlsplit
+
+        if value:
+            if not value.endswith("/v1"):
+                raise ValueError("expected gateway URL ending in /v1")
+            cls.valid_web_origin(value[:-3])
+            host = urlsplit(value).hostname or ""
+            if host.rstrip(".").endswith((".cmecloud.cn", ".10086.cn")):
+                raise ValueError("not a customer gateway")
+        return value
 
     @field_validator("web_origin")
     @classmethod
@@ -238,7 +255,7 @@ class Settings(DatabaseSettings):
     alert_webhook_url: SecretStr | None = None
     alert_dedup_seconds: float = 300.0
 
-    @field_validator("alert_webhook_url", "upstream_api_key", mode="before")
+    @field_validator("alert_webhook_url", "upstream_api_key", "billing_effective_at", mode="before")
     @classmethod
     def _empty_is_none(cls, value: object) -> object:
         # "ALERT_WEBHOOK_URL=" in a .env file means "not configured".

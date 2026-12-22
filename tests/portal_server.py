@@ -1,22 +1,40 @@
 """Disposable local backend for Playwright. Never connect to the configured business DB."""
 
 import asyncio
+import json
 import os
 import secrets
 import sys
+import time
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 import httpx
 import uvicorn
 import yaml
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import select
 
 from app.config import Settings
 from app.core.payments import MockChannel
+from app.core.ratelimit import SlidingWindowRateLimiter
+from app.db.models import (
+    KEY_ACTIVE,
+    LEDGER_CHARGE,
+    LEDGER_CREDIT,
+    ApiKey,
+    AuditEvent,
+    Customer,
+    CustomerBalance,
+    LedgerEntry,
+    UsageRecord,
+)
 from app.db.session import create_engine, create_session_factory
 from app.main import create_app
 from scripts.gwctl import main_async
@@ -26,6 +44,154 @@ from tests.servers import ServerThread
 ALTERNATE = os.environ.get("PORTAL_ALT_PORTS") == "1"
 PORT = 18089 if ALTERNATE else 18088
 BASE = f"http://127.0.0.1:{PORT}"
+
+
+async def seed_demo(database_url: str) -> None:
+    """Insert a small deterministic day of usage/ledger data for the 8E screenshots and E2E."""
+    fixture_path = Path(__file__).parent / "fixtures/upstream_detail/detail_2026-12-17.json"
+    details = json.loads(fixture_path.read_text(encoding="utf-8"))["body"]["data"]
+    beijing = ZoneInfo("Asia/Shanghai")
+    started = datetime(2026, 12, 17, 14, 18, 26, tzinfo=beijing).astimezone(UTC)
+    opening = datetime(2026, 12, 16, 16, 0, tzinfo=UTC)
+    engine = create_engine(database_url)
+    sessions = create_session_factory(engine)
+    try:
+        async with sessions.begin() as session:
+            customer = await session.scalar(
+                select(Customer)
+                .where(Customer.name == "演示企业")
+                .order_by(Customer.created_at)
+                .limit(1)
+            )
+            if customer is None:
+                raise RuntimeError("demo customer missing")
+            existing = await session.scalar(
+                select(UsageRecord.id).where(UsageRecord.request_id == "req_demo_a")
+            )
+            if existing is not None:
+                return
+            key = ApiKey(
+                customer_id=customer.id,
+                name="演示 Key",
+                key_prefix="demo",
+                key_last4="demo",
+                key_hash=secrets.token_hex(32),
+                status=KEY_ACTIVE,
+                allowed_models=[],
+                rpm_limit=60,
+                concurrency_limit=5,
+                created_at=opening,
+            )
+            session.add(key)
+            await session.flush()
+            account = await session.get(CustomerBalance, customer.id)
+            if account is None:
+                raise RuntimeError("demo balance missing")
+            account.balance_micro = 9_999_396
+            account.reserved_micro = 0
+            account.updated_at = opening
+            credit_id = uuid4()
+            session.add_all(
+                [
+                    LedgerEntry(
+                        id=credit_id,
+                        customer_id=customer.id,
+                        entry_type=LEDGER_CREDIT,
+                        amount_micro=10_000_000,
+                        balance_after_micro=10_000_000,
+                        reason="演示初始化",
+                        operator="e2e",
+                        created_at=opening,
+                    ),
+                    LedgerEntry(
+                        customer_id=customer.id,
+                        entry_type=LEDGER_CHARGE,
+                        amount_micro=-302,
+                        balance_after_micro=9_999_698,
+                        request_id="req_demo_a",
+                        created_at=started,
+                    ),
+                    LedgerEntry(
+                        customer_id=customer.id,
+                        entry_type=LEDGER_CHARGE,
+                        amount_micro=-302,
+                        balance_after_micro=9_999_396,
+                        request_id="req_demo_b",
+                        created_at=started + timedelta(seconds=1),
+                    ),
+                ]
+            )
+            common = dict(
+                customer_id=customer.id,
+                key_id=key.id,
+                model="deepseek-v4.1-flash",
+                sent_model="deepseek-v4.1-flash",
+                stream=False,
+                price_input=Decimal("2"),
+                price_cached=Decimal("0.04"),
+                price_output=Decimal("8"),
+                cost_input=Decimal("2"),
+                cost_cached=Decimal("0.04"),
+                cost_output=Decimal("8"),
+                channel_id="default",
+                config_revision=1,
+            )
+            rows = []
+            for index, detail in enumerate(details):
+                request_id = f"req_demo_{'ab'[index]}"
+                rows.append(
+                    UsageRecord(
+                        id=uuid4(),
+                        request_id=request_id,
+                        upstream_request_id=detail["requestId"],
+                        upstream_model_reported=detail["inferenceName"],
+                        started_at=started,
+                        finished_at=started + timedelta(seconds=index + 1),
+                        outcome="completed",
+                        prompt_tokens=detail["promptTokens"],
+                        cached_tokens=detail["implicitlyCacheTokens"]
+                        + detail["explicitCacheTokens"],
+                        completion_tokens=detail["completionTokens"],
+                        reasoning_tokens=detail["thinkTokens"],
+                        usage_source="upstream",
+                        amount=Decimal("0.00030200"),
+                        cost_amount=Decimal("0.00030200"),
+                        needs_reconcile=False,
+                        **common,
+                    )
+                )
+            rows.append(
+                UsageRecord(
+                    id=uuid4(),
+                    request_id="req_demo_c",
+                    upstream_request_id=None,
+                    upstream_model_reported=None,
+                    started_at=started + timedelta(minutes=2),
+                    finished_at=started + timedelta(minutes=2, seconds=2),
+                    outcome="upstream_timeout",
+                    prompt_tokens=0,
+                    cached_tokens=0,
+                    completion_tokens=0,
+                    reasoning_tokens=None,
+                    usage_source="none",
+                    amount=Decimal("0"),
+                    cost_amount=Decimal("0"),
+                    needs_reconcile=True,
+                    **common,
+                )
+            )
+            session.add_all(rows)
+            session.add(
+                AuditEvent(
+                    operator="e2e",
+                    action="balance.credit",
+                    object_type="ledger_entry",
+                    object_id=str(credit_id),
+                    details={"amount_micro": 10_000_000, "source": "cli"},
+                )
+            )
+    finally:
+        await engine.dispose()
 
 
 async def redeliver(db: Path, order: UUID) -> None:
@@ -116,6 +282,7 @@ if __name__ == "__main__":
         os.environ.update(
             APP_ENV="test",
             MODEL_CONFIG_SOURCE="database",
+            CONSOLE_API_BASE_URL=f"{BASE}/v1",
             MODEL_FAKE_URL=fake,
             MOCK_PAYMENT_ENABLED="true",
             MOCK_PAYMENT_SECRET=os.environ["E2E_MOCK_SECRET"],
@@ -129,14 +296,20 @@ if __name__ == "__main__":
             args = ["models", "import", "--file", str(source), "--apply", "--operator", "e2e"]
             if asyncio.run(main_async([*args, "--reason", "演示初始化"], url)):
                 raise RuntimeError("catalog import failed")
+            asyncio.run(seed_demo(url))
             settings = Settings(
                 _env_file=None,
                 database_url=url,
                 web_origin=f"http://127.0.0.1:{15174 if ALTERNATE else 15173}",
                 settlement_journal_path=Path(folder) / "journal",
             )
+
+            # Advance only the in-memory admission window, never payments or session time.
+            def admission_clock() -> float:
+                return time.monotonic() + (61 if db.with_suffix(".advance").exists() else 0)
+
             uvicorn.run(
-                create_app(settings),
+                create_app(settings, rate_limiter=SlidingWindowRateLimiter(clock=admission_clock)),
                 host="127.0.0.1",
                 port=PORT,
                 proxy_headers=False,

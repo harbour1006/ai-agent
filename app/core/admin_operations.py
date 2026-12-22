@@ -119,7 +119,7 @@ class AdminOperations:
             )
         if allowed_models is not None:
             allowed_models = self._allowed(allowed_models, key.allowed_models)
-        self.changes.update_key(
+        await self.changes.update_key(
             key,
             rpm_limit=rpm_limit,
             concurrency_limit=concurrency_limit,

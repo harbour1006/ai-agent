@@ -113,13 +113,45 @@ def test_client_disconnect_cancels_upstream(
     assert 1 <= usage["completion_tokens"] < 200
 
 
+def test_disconnect_during_body_read(gateway, fake_upstream, access_logs, db):
+    """The peer can leave while authentication is still waiting on the database."""
+    from starlette.requests import Request
+
+    from app.core.proxy import handle_chat_completions
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    request = Request(
+        {
+            "type": "http",
+            "state": {"request_id": "req_body_disconnect"},
+            "headers": [(b"authorization", f"Bearer {gateway.gateway_key}".encode())],
+        },
+        receive,
+    )
+    before = db.balance(gateway.key.customer_id)
+    response = gateway.server.call(handle_chat_completions(request, gateway.proxy))
+    record, log = access_logs.wait("req_body_disconnect")
+    assert log["outcome"] == "client_disconnected"
+    assert response.status_code == log["status"] == 499
+    assert record.levelname == "WARNING" and log["error"] == "client_disconnected"
+    assert not fake_upstream.state.requests and not db.records()
+    assert db.balance(gateway.key.customer_id) == before
+    assert not gateway.proxy.key_limiter.in_flight(("customer", gateway.key.customer_id))
+
+
 def test_client_disconnect_before_upstream_answers(
     gateway: Gateway, fake_upstream: FakeUpstream, access_logs: AccessLogs
 ) -> None:
     fake_upstream.state.slow_seconds = 5.0
     with gateway.client(timeout=httpx.Timeout(10, read=0.3)) as client:
         try:
-            client.post("/v1/chat/completions", json=chat_body(model="fake-slow_response"))
+            client.post(
+                "/v1/chat/completions",
+                json=chat_body(model="fake-slow_response"),
+                extensions={"trace": fake_upstream.wait_before_read},
+            )
         except httpx.ReadTimeout:
             pass  # client gives up and disconnects
         else:
