@@ -81,6 +81,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gwctl", description="Model gateway management")
     groups = parser.add_subparsers(dest="group", required=True)
 
+    mapping = groups.add_parser("mt-apply")
+    mapping.add_argument("--environment", choices=("test", "rehearsal"), required=True)
+    mapping.add_argument("--journal", type=Path, required=True)
+    mapping.add_argument("--manifest", type=Path, required=True)
+    mapping.add_argument("--approved-digest", required=True)
+    mapping.add_argument("--operator", type=_operator, required=True)
+    mapping.add_argument("--apply", action="store_true", required=True)
+    preflight = groups.add_parser("mt-preflight")
+    preflight.add_argument("--environment", choices=("test", "rehearsal"), required=True)
+    preflight.add_argument("--journal", type=Path, required=True)
+    preflight.add_argument("--dry-run", action="store_true", required=True)
+
     imp = (
         groups.add_parser("models")
         .add_subparsers(dest="action", required=True)
@@ -97,11 +109,20 @@ def build_parser() -> argparse.ArgumentParser:
     write.add_argument("--operator", type=_operator, required=True, help="declared operator ID")
 
     user = groups.add_parser("user").add_subparsers(dest="action", required=True)
-    bootstrap = user.add_parser("bootstrap-admin", parents=[write])
+    bootstrap = user.add_parser("bootstrap-platform", parents=[write])
     bootstrap.add_argument("--username", required=True)
     bootstrap.add_argument("--email", required=True)
     recover = user.add_parser("recover-admin", parents=[write])
     recover.add_argument("--username", required=True)
+    scope = recover.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--platform", action="store_true")
+    scope.add_argument("--tenant")
+    recover.add_argument("--reason", required=True, type=_operator)
+    recover.add_argument("--restore-inactive", action="store_true")
+    code = user.add_parser("first-admin-code", parents=[write])
+    for field in ("tenant", "username", "email"):
+        code.add_argument("--" + field, required=True)
+    code.add_argument("--revision", type=int, required=True)
 
     customer = groups.add_parser("customer").add_subparsers(dest="action", required=True)
     customer.add_parser("create", parents=[write]).add_argument("--name", required=True)
@@ -349,6 +370,12 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
     engine = create_engine(settings.database_url.get_secret_value())
     sessions = create_session_factory(engine)
     try:
+        from app.core.tenancy import verified
+
+        async with sessions() as db:
+            if not await verified(db):
+                print("模拟支付经营范围未核验或已停用", file=sys.stderr)
+                return 1
         if args.group == "topup":
             from app.api.topups import payment_url
             from app.core.payments import Payments
@@ -387,9 +414,33 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
 
 async def main_async(argv: list[str] | None = None, database_url: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.group == "mt-apply":
+        from scripts.mt_apply import apply_copy
+
+        return await asyncio.to_thread(apply_copy, args, database_url)
+    if args.group == "mt-preflight":
+        from scripts.mt_preflight import run_preflight
+
+        return await run_preflight(args, database_url)
     if args.group in ("topup", "payments"):
         return await run_payments(args, database_url)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
+    if args.group != "user":
+        from sqlalchemy.engine import make_url
+
+        from app.core.tenancy import binding, isolated, verified
+
+        if binding() is None or not isolated(make_url(url)):
+            print("缺少隔离经营绑定，请核验本机副本", file=sys.stderr)
+            return 1
+        check = create_engine(url)
+        try:
+            async with create_session_factory(check)() as db:
+                if not await verified(db):
+                    print("经营范围未核验或已停用", file=sys.stderr)
+                    return 1
+        finally:
+            await check.dispose()
     if args.group in ("reconcile", "report", "upstream"):
         from scripts.operations import run_operation
 

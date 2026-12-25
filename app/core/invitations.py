@@ -8,10 +8,10 @@ from uuid import UUID, uuid4
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core import audit
+from app.core import audit, tenancy
 from app.core.errors import GatewayError
 from app.core.passwords import hash_password
-from app.db.models import Customer, User, UserInvitation, UserSession, utcnow
+from app.db.models import Customer, Tenant, User, UserInvitation, UserSession, utcnow
 
 
 def invalid_link() -> GatewayError:
@@ -32,11 +32,13 @@ async def lock_admin(session: AsyncSession) -> None:
         await session.execute(text("SELECT pg_advisory_xact_lock(80600)"))
 
 
-async def active_customer(session: AsyncSession, customer_id: UUID) -> bool:
+async def active_customer(session: AsyncSession, customer_id: UUID, tenant_id: UUID) -> bool:
     # Also serialize against CLI customer disable, which updates this row first.
     return (
         await session.scalar(
-            select(Customer.status).where(Customer.id == customer_id).with_for_update()
+            select(Customer.status)
+            .where(Customer.id == customer_id, Customer.tenant_id == tenant_id)
+            .with_for_update()
         )
         == "active"
     )
@@ -67,6 +69,27 @@ def _digest(token: str) -> str:
 
 
 async def issue(session: AsyncSession, actor: User, target: User, purpose: str) -> str:
+    first = actor.role == "platform_admin"
+    if first:
+        if target.role != "super_admin" or purpose != "activate" or not target.tenant_id:
+            raise conflict()
+        tenant = await session.get(Tenant, target.tenant_id, with_for_update=True)
+        if (
+            not tenant
+            or tenant.status != "active"
+            or tenant.onboarded
+            or tenant.first_admin_id != target.id
+        ):
+            raise conflict()
+    elif (
+        not actor.tenant_id
+        or actor.tenant_id != target.tenant_id
+        or (
+            actor.role != "super_admin"
+            and not (actor.role == "operator" and target.role == "customer")
+        )
+    ):
+        raise conflict()
     if purpose == "reset":
         if target.status not in ("active", "reset_required"):
             raise conflict()
@@ -80,6 +103,7 @@ async def issue(session: AsyncSession, actor: User, target: User, purpose: str) 
     token = secrets.token_urlsafe(32)
     link = UserInvitation(
         id=uuid4(),
+        first_admin=first,
         user_id=target.id,
         purpose=purpose,
         token_hash=_digest(token),
@@ -94,7 +118,12 @@ async def issue(session: AsyncSession, actor: User, target: User, purpose: str) 
         "invitation.issue",
         "invitation",
         link.id,
-        {"user_id": str(target.id), "purpose": purpose},
+        {
+            "user_id": str(target.id),
+            "purpose": purpose,
+            "tenant_id": str(target.tenant_id),
+            "source": "web",
+        },
     )
     path = "activate" if purpose == "activate" else "reset-password"
     return f"/{path}#token={token}"
@@ -110,17 +139,35 @@ def _pending(token: str, purpose: str):
     )
 
 
-async def consume(sessions: async_sessionmaker, token: str, password: str, purpose: str) -> None:
+def valid_code(first: bool, digest: str | None, code: str | None) -> bool:
+    if not first:
+        return code is None and digest is None
+    return bool(code and digest and secrets.compare_digest(_digest(code), digest))
+
+
+async def consume(
+    sessions: async_sessionmaker, token: str, password: str, purpose: str, code: str | None = None
+) -> None:
     # Reject unknown tokens before Argon2; never hold a transaction during hashing.
     async with sessions() as session:
         subject = (
             await session.execute(
                 _pending(token, purpose)
                 .join(User, User.id == UserInvitation.user_id)
-                .with_only_columns(User.id, User.customer_id)
+                .with_only_columns(
+                    User.id,
+                    User.customer_id,
+                    User.tenant_id,
+                    UserInvitation.first_admin,
+                    UserInvitation.code_digest,
+                )
             )
         ).one_or_none()
-        if subject is None:
+        if (
+            subject is None
+            or not subject.tenant_id
+            or not valid_code(subject.first_admin, subject.code_digest, code)
+        ):
             raise invalid_link()
     try:
         encoded = await hash_password(password)
@@ -130,14 +177,40 @@ async def consume(sessions: async_sessionmaker, token: str, password: str, purpo
         ) from None
     async with sessions.begin() as session:
         await lock_admin(session)
-        if subject.customer_id and not await active_customer(session, subject.customer_id):
+        tenant = await session.get(Tenant, subject.tenant_id, with_for_update=True)
+        if not tenant or tenant.status != "active":
+            raise invalid_link()
+        if subject.customer_id and (
+            tenant.id != await tenancy.verified(session)
+            or not await active_customer(session, subject.customer_id, tenant.id)
+        ):
             raise invalid_link()
         user = await session.get(User, subject.id, with_for_update=True)
         expected = "invited" if purpose == "activate" else "reset_required"
         if not user or user.status != expected or user.customer_id != subject.customer_id:
             raise invalid_link()
         link = await session.scalar(_pending(token, purpose).with_for_update())
-        if not link:
+        if (
+            not link
+            or link.user_id != user.id
+            or user.tenant_id != tenant.id
+            or not valid_code(link.first_admin, link.code_digest, code)
+        ):
+            raise invalid_link()
+        if link.first_admin:
+            if (
+                tenant.onboarded
+                or user.id != tenant.first_admin_id
+                or user.role != "super_admin"
+                or purpose != "activate"
+            ):
+                raise invalid_link()
+            tenant.onboarded = True
+            tenant.revision += 1
+        elif not tenant.onboarded:
+            raise invalid_link()
+        tenancy.audit_scope(session, user)
+        if user.role not in (*tenancy.STAFF, "customer"):
             raise invalid_link()
         user.status = "active"
         user.password_hash = encoded

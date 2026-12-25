@@ -14,7 +14,7 @@ const labels = {
 }
 
 type Action = keyof typeof labels
-type Fields = { login: string; current: string; password: string; confirmation: string }
+type Fields = { activation_code?: string; login: string; current: string; password: string; confirmation: string }
 const invalidLink = '链接无效、已过期或已使用，请联系管理员重新签发。'
 
 function errorText(action: Action, error: unknown) {
@@ -43,14 +43,14 @@ export function Auth({ action, token, notice, onDone }: {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const submitting = useRef(false)
-  async function submit({ login: account, current, password }: Fields) {
+  async function submit({ login: account, current, password, activation_code }: Fields) {
     if (submitting.current || missing) return
     submitting.current = true
     setPending(true)
     setError('')
     try {
       const payload = login ? { login: account.trim(), password } : change
-        ? { current_password: current, new_password: password } : { token, password }
+        ? { current_password: current, new_password: password } : { token, password, activation_code: activation_code?.trim() || undefined }
       const result = await api<User>(`/api/auth/${action}`, payload)
       onDone(login ? result : null, login ? undefined : `${labels[action]}成功，请重新登录。`)
     } catch (err) {
@@ -68,6 +68,9 @@ export function Auth({ action, token, notice, onDone }: {
     {!missing && <Form<Fields> layout="vertical" size="large" requiredMark={false} onFinish={submit} scrollToFirstError={{focus: true}}>
       {login && <Form.Item name="login" label="用户名或邮箱" rules={[{ required: true, whitespace: true, message: '请输入用户名或邮箱' }]}>
         <Input autoComplete="username" prefix={<UserOutlined />} placeholder="请输入用户名或邮箱" />
+      </Form.Item>}
+      {action === 'activate' && <Form.Item name="activation_code" label="首位租户管理员激活码" extra="仅首位管理员填写，由独立核验人员另行提供。普通邀请请留空。">
+        <Input.Password autoComplete="off" maxLength={128} />
       </Form.Item>}
       {change && <Form.Item name="current" label="当前密码" rules={[{ required: true, message: '请输入当前密码' }]}>
         <Input.Password prefix={<LockOutlined />} autoComplete="current-password" placeholder="请输入当前密码" />

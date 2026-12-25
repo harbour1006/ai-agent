@@ -34,7 +34,9 @@ def missing() -> GatewayError:
 
 
 def check_manager(actor: User) -> None:
-    if actor.role not in ("super_admin", "operator"):
+    if not actor.tenant_id or (
+        actor.role != "super_admin" and not (actor.role == "operator" and actor.business_open)
+    ):
         raise forbidden()
 
 
@@ -62,6 +64,7 @@ class Filters(BaseModel):
     status: str = ""
 
     def scope(self, query, actor: User, status):
+        query = query.where(User.tenant_id == actor.tenant_id)
         if actor.role == "operator":
             query = query.where(User.role == "customer")
         if self.role:
@@ -96,7 +99,11 @@ Params = Annotated[Filters, Query()]
 
 @router.get("/admin/customer-options")
 async def customer_options(request: Request, actor: Manager, params: Params):
-    query = select(Customer.id, Customer.name).where(Customer.status == "active")
+    if not actor.business_open:
+        raise forbidden()
+    query = select(Customer.id, Customer.name).where(
+        Customer.status == "active", Customer.tenant_id == actor.tenant_id
+    )
     if params.q:
         match = Customer.name.icontains(params.q, autoescape=True)
         with suppress(ValueError):
@@ -117,7 +124,9 @@ async def users(request: Request, actor: Manager, params: Params):
         User.customer_id,
         Customer.name.label("customer_name"),
         User.last_login_at,
-    ).outerjoin(Customer)
+    ).outerjoin(
+        Customer, (Customer.id == User.customer_id) & (Customer.tenant_id == User.tenant_id)
+    )
     query = params.scope(query, actor, User.status)
     return await params.fetch(request, query.order_by(User.created_at.desc(), User.id))
 
@@ -171,9 +180,14 @@ async def create_user(db: AsyncSession, actor: User, body: NewUser) -> User:
         raise GatewayError(
             400, "账号信息无效", "invalid_request_error", "invalid_identity"
         ) from None
-    if body.customer_id and not await invitations.active_customer(db, body.customer_id):
+    if body.customer_id and not actor.business_open:
+        raise forbidden()
+    if body.customer_id and not await invitations.active_customer(
+        db, body.customer_id, actor.tenant_id
+    ):
         raise missing()
     user = User(
+        tenant_id=actor.tenant_id,
         **body.model_dump(),
         status="invited",
         username_normalized=normalize(body.username),
@@ -190,11 +204,17 @@ async def create_user(db: AsyncSession, actor: User, body: NewUser) -> User:
 
 
 async def managed_user(db: AsyncSession, actor: User, user_id: UUID) -> User:
-    query = select(User).where(User.id == user_id)
+    query = select(User).where(User.id == user_id, User.tenant_id == actor.tenant_id)
     if actor.role == "operator":
         query = query.where(User.role == "customer")
     row = (await db.execute(query.with_only_columns(User.customer_id))).one_or_none()
-    if not row or (row.customer_id and not await invitations.active_customer(db, row.customer_id)):
+    if not row or (
+        row.customer_id
+        and (
+            not actor.business_open
+            or not await invitations.active_customer(db, row.customer_id, actor.tenant_id)
+        )
+    ):
         raise missing()
     target = await db.scalar(query.with_for_update())
     if not target:
@@ -221,7 +241,9 @@ async def invite(request: Request, body: NewUser | Reissue):
 async def revoke(request: Request, link_id: UUID):
     async with write(request) as (db, actor):
         user_id = await db.scalar(
-            select(UserInvitation.user_id).where(UserInvitation.id == link_id)
+            select(UserInvitation.user_id)
+            .join(User, User.id == UserInvitation.user_id)
+            .where(UserInvitation.id == link_id, User.tenant_id == actor.tenant_id)
         )
         if not user_id:
             raise missing()
@@ -269,14 +291,20 @@ async def enable(request: Request, user_id: UUID):
 
 
 class Redemption(BaseModel, extra="forbid"):
-    token: str = Field(max_length=256)
-    password: str
+    token: str = Field(max_length=256, repr=False)
+    password: str = Field(repr=False)
+
+
+class Activation(Redemption):
+    activation_code: str | None = Field(default=None, max_length=128, repr=False)
 
 
 @router.post("/auth/activate")
-async def activate(request: Request, body: Redemption):
+async def activate(request: Request, body: Activation):
     require_csrf(request)
-    await invitations.consume(request.app.state.sessions, body.token, body.password, "activate")
+    await invitations.consume(
+        request.app.state.sessions, body.token, body.password, "activate", body.activation_code
+    )
     return {"ok": True}
 
 

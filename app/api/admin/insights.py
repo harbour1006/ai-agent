@@ -278,6 +278,7 @@ async def reconciliation_run_detail(request: Request, actor: Reader, run_id: UUI
                 await db.scalars(
                     select(AuditEvent)
                     .where(
+                        AuditEvent.identity_scope == str(actor.tenant_id),
                         AuditEvent.action == "reconcile.review",
                         AuditEvent.object_id.in_(finding_ids),
                     )
@@ -549,6 +550,7 @@ async def audit(request: Request, actor: Reader, params: Annotated[AuditQuery, Q
         raise forbidden()
     interval = insights.resolve_range(params.date_from, params.date_to)
     query = select(AuditEvent).where(
+        AuditEvent.identity_scope == str(actor.tenant_id),
         AuditEvent.created_at >= interval.start,
         AuditEvent.created_at < interval.end,
     )

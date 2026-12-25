@@ -135,6 +135,12 @@ class Settler:
         for request_id, record in pending.items():
             if request_id in self._in_flight:
                 continue
+            if not await self._repo.recovery_owner(
+                request_id, record.usage.customer_id, record.usage.key_id
+            ):
+                self._sweep_safe = False
+                self._journal_alert("owner_mismatch")
+                continue
             await self.settle(
                 request_id, record.usage.customer_id, record.charge_micro, record.usage.model_dump()
             )

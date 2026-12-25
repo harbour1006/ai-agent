@@ -11,7 +11,7 @@ vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof impor
 const request = vi.mocked(api)
 const actor: User = {
   id: 'manager', role: 'super_admin', username: 'admin', display_name: '管理员', email: 'admin@example.org',
-  customer_id: null, customer_name: null, status: 'active', permissions: ['manage_users'], last_login_at: null,
+  customer_id: null, customer_name: null, status: 'active', business_open: true, permissions: ['manage_users'], last_login_at: null,
 }
 const target = { ...actor, id: 'other', username: 'other', display_name: '成员', role: 'customer' }
 function show(view: 'users' | 'invitations', role: User['role'] = actor.role, route = '/') {

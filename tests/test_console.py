@@ -16,6 +16,7 @@ from app.core.ratelimit import SlidingWindowRateLimiter
 from app.db.models import AuditEvent, CustomerPolicy, TopupOrder, User
 from app.db.repo import ManagementConflict
 from tests.conftest import chat_body
+from tests.mt_seed import SELF
 from tests.test_admin_operations import CHAT, headers, login, race, rows, wait_until
 from tests.test_checkout import options
 from tests.test_gate import FakeClock
@@ -80,6 +81,7 @@ def workspace(db, gateway_factory):
                     async with repo._sessions.begin() as s:
                         s.add(
                             User(
+                                tenant_id=SELF,
                                 username=name,
                                 username_normalized=name,
                                 email=name + "@example.org",
@@ -361,8 +363,12 @@ def test_audit_and_policy_rollback(workspace, db):
     assert not rows(db, TopupOrder) and not c.get(KEYS).json()["total"]
 
 
+@pytest.mark.empty_scope
 def test_policy_upgrade(db):
+    from tests.mt_seed import self_mapping
+
     config = _config(db.url)
+    config.attributes["verify_mt_copy"] = self_mapping
     command.downgrade(config, "0008")
     try:
         issued = db.legacy_key()

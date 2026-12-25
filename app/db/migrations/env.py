@@ -45,5 +45,7 @@ async def run_migrations_online() -> None:
 
 if context.is_offline_mode():
     run_migrations_offline()
+elif config.attributes.get("connection") is not None:
+    _run(config.attributes["connection"])
 else:
     asyncio.run(run_migrations_online())

@@ -9,6 +9,7 @@ import { Brand } from './Brand'
 
 import styles from './App.module.css'
 
+const Platform = lazy(() => import('./Platform'))
 const Management = lazy(() => import('./Management'))
 const Overview = lazy(() => import('./Overview'))
 const Customers = lazy(() => import('./Customers'))
@@ -37,11 +38,11 @@ const keys = '/admin/api-keys'
 const customerPath = /^\/admin\/customers\/([a-f0-9-]{36})$/i
 const security = '/account/security'
 const management = ['/admin/users', '/admin/invitations']
-const home = (user: User) => user.role === 'customer' ? '/console' : '/admin'
+const home = (user: User) => user.role === 'platform_admin' ? '/platform' : user.role === 'customer' ? '/console' : '/admin'
 const canManage = (user: User) => ['super_admin', 'operator'].includes(user.role) && user.permissions.includes('manage_users')
 const isFinancial = (user: User) => user.role === 'super_admin' || user.role === 'finance'
 const display = (user: User) => user.display_name || user.username
-const title = (user: User) => user.role === 'customer' ? '客户工作区' : '运营首页'
+const title = (user: User) => user.role === 'platform_admin' ? '平台管理' : user.role === 'customer' ? '客户工作区' : user.business_open ? '运营首页' : '租户工作区'
 
 export function takeToken() {
   if (!['/activate', '/reset-password'].includes(location.pathname)) return
@@ -75,12 +76,12 @@ const consolePages = [
 
 function CustomerWorkspace({user}: {user: User}) {
   const identity = useQuery({
-    queryKey: ['workspace', user.id, user.customer_id],
+    queryKey: ['workspace', user.id, user.tenant_id, user.customer_id],
     queryFn: ({signal}) => api<User>('/api/console/workspace', undefined, {signal}),
   })
   if (identity.isPending) return <Loading />
   if (identity.error instanceof ApiError && identity.error.status === 403) return <Failure forbidden />
-  if (identity.isError || identity.data.id !== user.id || identity.data.customer_id !== user.customer_id) return <Retry retry={identity.refetch} />
+  if (identity.isError || identity.data.id !== user.id || identity.data.tenant_id !== user.tenant_id || identity.data.customer_id !== user.customer_id) return <Retry retry={identity.refetch} />
   return <Console user={identity.data} />
 }
 
@@ -99,24 +100,26 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
       setFailed(true)
     }
   }
-  const pages = catalogPages.filter(({ view }) => user.role !== 'customer' && (view !== 'channels' || user.role !== 'finance'))
+  const staff = ['super_admin','operator','finance'].includes(user.role)
+  const business = staff && user.business_open === true
+  const pages = catalogPages.filter(({ view }) => business && (view !== 'channels' || user.role !== 'finance'))
   const catalog = pages.find(({ view }) => pathname === `/admin/${view}`)
   const nav = <nav className={styles.nav}>
     <Brand />
     <NavLink end onClick={() => setOpen(false)} to={home(user)}><AppstoreOutlined />{title(user)}</NavLink>
     {user.role === 'customer' && consolePages.map(({path,label,icon}) => <NavLink key={path} to={path} onClick={() => setOpen(false)}>{icon}{label}</NavLink>)}
-    {user.role !== 'customer' && <NavLink onClick={() => setOpen(false)} to={customers}><BankOutlined />客户管理</NavLink>}
-    {user.role !== 'customer' && <>
+    {business && <NavLink onClick={() => setOpen(false)} to={customers}><BankOutlined />客户管理</NavLink>}
+    {business && <>
       <NavLink onClick={() => setOpen(false)} to={funds}><WalletOutlined />资金管理</NavLink>
       <NavLink onClick={() => setOpen(false)} to={orders}><FileTextOutlined />模拟订单</NavLink>
     </>}
     {canManage(user) && <>
-      <NavLink onClick={() => setOpen(false)} to={keys}><KeyOutlined />API Key 管理</NavLink>
+      {business && <NavLink onClick={() => setOpen(false)} to={keys}><KeyOutlined />API Key 管理</NavLink>}
       <NavLink onClick={() => setOpen(false)} to="/admin/users"><TeamOutlined />账号管理</NavLink>
       <NavLink onClick={() => setOpen(false)} to="/admin/invitations"><MailOutlined />邀请管理</NavLink>
     </>}
     {pages.map(({ view, label, icon }) => <NavLink key={view} onClick={() => setOpen(false)} to={`/admin/${view}`}>{icon}{label}</NavLink>)}
-    {user.role !== 'customer' && <>
+    {business && <>
       <NavLink onClick={() => setOpen(false)} to={usage}><BarChartOutlined />用量查询</NavLink>
       <NavLink onClick={() => setOpen(false)} to={reports}><PieChartOutlined />经营报表</NavLink>
       {isFinancial(user) && <NavLink onClick={() => setOpen(false)} to={balances}><DollarOutlined />上游余额</NavLink>}
@@ -127,17 +130,19 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
   </nav>
   let content
   const customerId = customerPath.exec(pathname)?.[1]
-  if (user.role === 'customer' && (pathname === '/console' || consolePages.some(p => p.path === pathname))) content = <CustomerWorkspace key={pathname} user={user} />
-  else if (pathname === '/admin' && user.role !== 'customer') content = <Overview user={user} />
-  else if ((pathname === customers || customerId) && user.role !== 'customer') content = <Customers key={pathname} user={user} customerId={customerId} />
-  else if ((pathname === funds || pathname === orders) && user.role !== 'customer') content = <Funds key={pathname} user={user} orders={pathname === orders} />
+  if (pathname === '/platform' && user.role === 'platform_admin') content = <Platform />
+  else if (pathname === '/admin' && staff && !business) content = <section className={styles.security}><h1>租户工作区</h1><p>经营尚未开放。{canManage(user) ? '请通过账号管理邀请本租户人员。' : '目前仅可使用账号安全功能。'}</p></section>
+  else if (user.role === 'customer' && (pathname === '/console' || consolePages.some(p => p.path === pathname))) content = <CustomerWorkspace key={pathname} user={user} />
+  else if (pathname === '/admin' && business) content = <Overview user={user} />
+  else if ((pathname === customers || customerId) && business) content = <Customers key={pathname} user={user} customerId={customerId} />
+  else if ((pathname === funds || pathname === orders) && business) content = <Funds key={pathname} user={user} orders={pathname === orders} />
   else if (catalog) content = <Catalog key={pathname} user={user} {...catalog} />
-  else if (pathname === keys && canManage(user)) content = <ApiKeys user={user} />
-  else if (pathname === usage && user.role !== 'customer') content = <Usage user={user} />
-  else if (pathname === reports && user.role !== 'customer') content = <Reports key="reports" user={user} initialTab="report" />
-  else if (pathname === balances && isFinancial(user)) content = <Reports key="balances" user={user} initialTab="balances" />
-  else if (pathname === reconciliation && user.role !== 'customer') content = <Reconciliation user={user} />
-  else if (pathname === audit && isFinancial(user)) content = <Audit user={user} />
+  else if (pathname === keys && business && canManage(user)) content = <ApiKeys user={user} />
+  else if (pathname === usage && business) content = <Usage user={user} />
+  else if (pathname === reports && business) content = <Reports key="reports" user={user} initialTab="report" />
+  else if (pathname === balances && business && isFinancial(user)) content = <Reports key="balances" user={user} initialTab="balances" />
+  else if (pathname === reconciliation && business) content = <Reconciliation user={user} />
+  else if (pathname === audit && business && isFinancial(user)) content = <Audit user={user} />
   else if (pathname === security) content = <Auth action="change-password" onDone={(_, notice) => leave(notice)} />
   else if (management.includes(pathname) && canManage(user)) {
     content = <Management key={pathname} user={user} view={pathname === management[0] ? 'users' : 'invitations'} />
@@ -188,7 +193,7 @@ function Protected() {
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate replace to="/login" />
   if (me.isError) return <Retry retry={me.refetch} />
   if (pathname === '/') return <Navigate replace to={home(me.data)} />
-  return <Private key={`${me.data.role}:${me.data.id}:${me.data.customer_id}`} user={me.data} leave={notice => {
+  return <Private key={`${me.data.role}:${me.data.id}:${me.data.tenant_id}:${me.data.customer_id}:${me.data.business_open}`} user={me.data} leave={notice => {
     client.clear()
     navigate('/login', {replace:true, state: notice})
   }} />
@@ -208,6 +213,6 @@ export default function App({ initialToken }: { initialToken?: string }) {
         navigate(user ? home(user) : '/login', {replace:true, state: notice})
       }} />
   }
-  if (!['/', '/admin', '/console', ...consolePages.map(p => p.path), security, customers, keys, funds, orders, ...management, ...insightPaths, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
+  if (!['/', '/platform', '/admin', '/console', ...consolePages.map(p => p.path), security, customers, keys, funds, orders, ...management, ...insightPaths, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
   return <Protected />
 }

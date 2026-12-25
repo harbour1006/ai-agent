@@ -14,6 +14,7 @@ from app.core.audit import record_audit
 from app.core.ops_alerts import send_alert
 from app.core.payment_report import reconcile_payments
 from app.core.reconciliation import compare
+from app.core.tenancy import business_audit_scope
 from app.core.upstream_detail import BEIJING, InputError, load_day
 from app.db.models import (
     AuditEvent,
@@ -241,6 +242,7 @@ async def show(sessions, run_id, env):
         reviews = await session.scalars(
             select(AuditEvent)
             .where(
+                AuditEvent.identity_scope == str(business_audit_scope(session)),
                 AuditEvent.action == "reconcile.review",
                 AuditEvent.details["run_id"].as_string() == str(run_id),
             )

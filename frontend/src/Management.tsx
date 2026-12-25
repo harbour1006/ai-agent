@@ -63,9 +63,11 @@ function CustomerField({ userId }: { userId: string }) {
 
 function InviteForm({ user, busy, submit, customer }: { user: User; busy: boolean; submit: (values: NewAccount) => void; customer?: Customer }) {
   const [form] = Form.useForm<NewAccount>()
-  const role = Form.useWatch('role', form) ?? 'customer'
+  const initial = user.business_open ? 'customer' : 'operator'
+  const role = Form.useWatch('role', form) ?? initial
+  const allowed = user.business_open ? roles : { operator: roles.operator, finance: roles.finance, super_admin: roles.super_admin }
   return <Form form={form} id="invite-form" layout="vertical" disabled={busy} autoComplete="off"
-    initialValues={{ role: 'customer' }} onFinish={values => submit({
+    initialValues={{ role: initial }} onFinish={values => submit({
       ...values, username: values.username.trim(), email: values.email.trim(), display_name: values.display_name.trim(),
       customer_id: customer?.id ?? (values.role === 'customer' ? values.customer_id : null),
     })}>
@@ -79,11 +81,11 @@ function InviteForm({ user, busy, submit, customer }: { user: User; busy: boolea
       <Input placeholder="账号持有人的姓名或称呼" />
     </Form.Item>
     <Form.Item label="角色" name="role">
-      <Select disabled={busy || !!customer || user.role !== 'super_admin'} options={options(user.role === 'super_admin' ? roles : { customer: roles.customer })} />
+      <Select disabled={busy || !!customer || user.role !== 'super_admin'} options={options(user.role === 'super_admin' ? allowed : { customer: roles.customer })} />
     </Form.Item>
     {customer ? <Alert type="info" showIcon message="请确认网页登录账号的归属" description={<div className={styles.subject}>
       所属客户：<strong>{customer.name}</strong><small className={styles.detail}>{customer.id}</small>
-    </div>} /> : role === 'customer' ? <CustomerField userId={user.id} /> : <Alert showIcon type="warning" message={`将授予${roles[role]}权限，请核对身份。`} />}
+    </div>} /> : role === 'customer' ? <CustomerField userId={user.id} /> : <Alert showIcon type="warning" message={`将授予${roles[role as keyof typeof roles]}权限，请核对身份。`} />}
   </Form>
 }
 
@@ -181,7 +183,7 @@ function ActionDialog({ user, action, close }: { user: User; action: Action; clo
 function Directory({ user, view }: Props) {
   const users = view === 'users'
   const [paramsIn, setParams] = useSearchParams()
-  const invite = users ? paramsIn.get('invite') : null
+  const invite = users && user.business_open ? paramsIn.get('invite') : null
   const target = useQuery({
     queryKey: ['operations', user.id, 'invite', invite],
     enabled: invite !== null,
@@ -209,7 +211,7 @@ function Directory({ user, view }: Props) {
   const params = new URLSearchParams({ ...filters, page: String(page), page_size: String(pageSize) })
   const list = useQuery({
     queryKey: ['management', user.id, view, page, filters],
-    queryFn: () => api<Page<User | Invitation>>(`/api/admin/${view}?${params}`),
+    queryFn: ({signal}) => api<Page<User | Invitation>>(`/api/admin/${view}?${params}`, undefined, {signal}),
     retry: false,
   })
   function controls(row: User | Invitation) {
@@ -257,7 +259,7 @@ function Directory({ user, view }: Props) {
                     <td>{state}</td><td>{time(row.created_at)}</td><td>{time(row.expires_at)}</td>
                   </> : <>
                     <td><strong>{row.display_name}</strong><small className={styles.detail}>{row.username} · {row.email}</small></td>
-                    <td>{roles[row.role]}</td><td>{row.customer_name || '—'}</td><td>{state}</td>
+                    <td>{roles[row.role as keyof typeof roles]}</td><td>{row.customer_name || '—'}</td><td>{state}</td>
                     <td>{row.last_login_at ? time(row.last_login_at) : '从未登录'}</td>
                   </>}
                   <td>{controls(row)}</td>

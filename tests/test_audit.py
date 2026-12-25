@@ -11,6 +11,7 @@ from sqlalchemy import event
 from app.core.keys import generate_key
 from app.db.models import AuditEvent
 from scripts.gwctl import build_parser, main_async
+from tests.mt_seed import SELF
 
 
 def test_operator_required(capsys):
@@ -119,6 +120,7 @@ def test_beijing_day_filter(db, cli):
             for day in (30, 31):
                 session.add(
                     AuditEvent(
+                        identity_scope=str(SELF),
                         created_at=datetime(2026, 12, day, 16, tzinfo=UTC),
                         operator="ops",
                         action="customer.enable",

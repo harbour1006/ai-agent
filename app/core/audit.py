@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.keys import KEY_PREFIX
+from app.core.tenancy import business_audit_scope
 from app.db.models import AuditEvent
 
 
@@ -35,8 +36,26 @@ def record_audit(
     result: str = "success",
 ) -> None:
     """Join the caller's transaction; never open a session or commit separately."""
+    scope = session.info.get("identity_scope")
+    if scope is None and action in {
+        "customer.create",
+        "customer.enable",
+        "customer.disable",
+        "key.issue",
+        "key.revoke",
+        "key.update",
+        "balance.credit",
+        "balance.debit",
+        "ledger.reverse",
+        "topup.create",
+        "reconcile.review",
+        "reconcile.run",
+        "reconcile.reuse",
+    }:
+        scope = business_audit_scope(session)
     session.add(
         AuditEvent(
+            identity_scope=scope,
             operator=validate_operator(operator),
             action=action,
             object_type=object_type,
@@ -56,7 +75,12 @@ async def list_audit(
     object_type: str | None = None,
     object_id: str | None = None,
 ) -> Sequence[AuditEvent]:
-    query = select(AuditEvent)
+    from app.core.tenancy import verified
+
+    owner = await verified(session)
+    if not owner:
+        return []
+    query = select(AuditEvent).where(AuditEvent.identity_scope == str(owner))
     if start is not None:
         query = query.where(AuditEvent.created_at >= start)
     if end is not None:

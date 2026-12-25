@@ -242,6 +242,7 @@ async def publish(request: Request, cmd: Change):
                 [
                     record,
                     AuditEvent(
+                        identity_scope=str(actor.tenant_id),
                         id=record.resource_id,
                         operator=str(actor.id),
                         action="catalog." + cmd.action,

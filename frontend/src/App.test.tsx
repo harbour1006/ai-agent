@@ -45,7 +45,7 @@ it.each([
   ['customer', '/admin', false], ['finance', '/admin/users', false],
   ['operator', '/console', true], ['super_admin', '/console', true],
 ])('restores %s before rendering and denies the wrong area', async (role, path, manage) => {
-  const fetcher = vi.fn(async () => Response.json({ role, username:'测试用户', permissions: manage ? ['manage_users'] : [] }))
+  const fetcher = vi.fn(async () => Response.json({ role, username:'测试用户', business_open: true, permissions: manage ? ['manage_users'] : [] }))
   vi.stubGlobal('fetch',fetcher)
   open(path)
   expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
@@ -75,4 +75,23 @@ it('discards the private UI when a workspace call detects expiry', async () => {
   open('/')
   expect(await screen.findByRole('button',{name:'登录'})).toBeVisible()
   expect(screen.queryByText('测试用户')).not.toBeInTheDocument()
+})
+
+
+it.each([
+  ['platform_admin', '/admin/users'], ['platform_admin', '/admin/audit'],
+  ['super_admin', '/platform'], ['super_admin', '/admin/customers'],
+  ['operator', '/admin/users'], ['finance', '/admin/funds'],
+  ['customer', '/platform'],
+])('does not query a blocked workspace: %s %s', async (role, path) => {
+  const fetcher = vi.fn(async () => Response.json({
+    id: 'actor', username: '成员', role, tenant_id: role === 'platform_admin' ? null : 'north',
+    business_open: false, permissions: role === 'super_admin' ? ['manage_users'] : [],
+  }))
+  vi.stubGlobal('fetch', fetcher)
+  open(path)
+  expect(await screen.findByText('无访问权限')).toBeVisible()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('客户管理')).not.toBeInTheDocument()
+  expect(screen.queryByText('资金管理')).not.toBeInTheDocument()
 })

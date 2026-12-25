@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import access_policy, admin, auth, chat, console, health, models, topups
+from app.api import access_policy, admin, auth, chat, console, health, models, platform, topups
 from app.api.admin import catalog, funds, insights, reads, writes
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
@@ -26,6 +26,7 @@ from app.core.login_limiter import LoginLimiter
 from app.core.payments import Payments
 from app.core.proxy import ProxyContext
 from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
+from app.core.tenancy import verified
 from app.db.repo import BalanceRepository, Repository
 from app.db.session import create_engine, create_session_factory
 from app.upstream.base import ModelRouter
@@ -91,9 +92,12 @@ def create_app(
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
             settler = Settler(BalanceRepository(sessions), alerter, resolved)
             # Single instance: no request of ours is in flight yet, so every held hold is stale.
-            await settler.recover()
-            await settler.sweep(older_than_seconds=0)
-            settler.start_sweeper()
+            async with sessions() as db:
+                compatible = await verified(db, active=False)
+            if compatible:
+                await settler.recover()
+                await settler.sweep(older_than_seconds=0)
+                settler.start_sweeper()
             app.state.proxy = ProxyContext(
                 settings=resolved,
                 client=client,
@@ -109,7 +113,7 @@ def create_app(
                 settler=settler,
             )
             monitor = None
-            if resolved.mock_payment_enabled:
+            if compatible and resolved.mock_payment_enabled:
                 app.state.payments = Payments(sessions, resolved, alerter)
                 app.state.balances = BalanceRepository(sessions)
                 if not getattr(app.state, "mock_routes", False):
@@ -132,6 +136,7 @@ def create_app(
     app.add_middleware(RequestIdMiddleware)
     app.include_router(health.router)
     app.include_router(auth.router)
+    app.include_router(platform.router)
     app.include_router(admin.router)
     app.include_router(access_policy.router)
     app.include_router(console.router)

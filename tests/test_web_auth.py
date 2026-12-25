@@ -8,6 +8,7 @@ from app.api.auth import sessions
 from app.core.login_limiter import LoginLimiter
 from app.core.passwords import hash_password
 from app.db.models import User, utcnow
+from tests.mt_seed import SELF
 
 ORIGIN = "http://localhost:5173"
 LOGIN = "/api/auth/login"
@@ -24,6 +25,7 @@ def seed(db, role="customer", status="active"):
         async with repo._sessions.begin() as s:
             s.add(
                 User(
+                    tenant_id=SELF,
                     username="Person",
                     username_normalized="person",
                     email="Person@example.org",

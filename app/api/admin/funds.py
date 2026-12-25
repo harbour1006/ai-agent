@@ -135,6 +135,7 @@ async def ledger_items(db, rows, actor):
     sources = {}
     if finance and rows:
         query = select(AuditEvent.object_id, AuditEvent.details).where(
+            AuditEvent.identity_scope == str(actor.tenant_id),
             AuditEvent.object_type == "ledger_entry",
             AuditEvent.object_id.in_([str(e.id) for e, _ in rows]),
             AuditEvent.result == "success",

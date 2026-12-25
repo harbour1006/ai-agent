@@ -13,6 +13,7 @@ from sqlalchemy.orm import aliased
 from app.config import DEFAULT_UPSTREAM_ACCOUNT, ModelConfig, load_models
 from app.core.errors import GatewayError
 from app.core.keys import KEY_PREFIX
+from app.core.tenancy import business_audit_scope
 from app.db.models import AuditEvent, GateGroup, GatewayModel, ModelChannel, PriceVersion
 
 FLASH = "deepseek-v4.1-flash"
@@ -295,6 +296,7 @@ async def import_models(db, settings, args):
         db.add(m)
     db.add(
         AuditEvent(
+            identity_scope=business_audit_scope(db),
             operator=args.operator,
             action="models.import",
             object_type="channel",

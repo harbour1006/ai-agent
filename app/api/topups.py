@@ -104,6 +104,11 @@ async def checkout(order_id: UUID) -> HTMLResponse:
 
 @router.post("/mock/checkout/{order_id}/{action}")
 async def act(request: Request, order_id: UUID, action: str) -> dict:
+    from app.core.tenancy import verified
+
+    async with request.app.state.sessions() as db:
+        if not await verified(db):
+            raise GatewayError(403, "不可用", "permission_error", "forbidden")
     ctx = request.app.state.proxy
     payments: Payments = request.app.state.payments
     supplied = request.headers.get("x-checkout-token", "").encode()

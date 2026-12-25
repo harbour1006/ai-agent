@@ -10,7 +10,7 @@ from sqlalchemy import case, func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.core import audit
+from app.core import audit, tenancy
 from app.core.audit import record_audit
 from app.core.keys import generate_key
 from app.db.models import (
@@ -176,7 +176,10 @@ class Management:
 
     async def create_customer(self, name: str) -> Customer:
         now = utcnow()
-        customer = Customer(name=name, status=CUSTOMER_ACTIVE, created_at=now)
+        owner = await self.session.scalar(tenancy.legacy_scope().with_for_update(read=True))
+        if not owner:
+            raise ValueError("business scope denied")
+        customer = Customer(tenant_id=owner, name=name, status=CUSTOMER_ACTIVE, created_at=now)
         self.session.add(customer)
         await self.session.flush()
         self.session.add(
@@ -316,9 +319,12 @@ class Repository:
                 ApiKey.key_hash == key_hash,
                 ApiKey.status == KEY_ACTIVE,
                 Customer.status == CUSTOMER_ACTIVE,
+                Customer.tenant_id.in_(tenancy.legacy_scope()),
             )
         )
         async with self._sessions() as session:
+            if not tenancy.isolated(session.get_bind().engine.url):
+                return None
             row = (await session.execute(stmt)).one_or_none()
         if row is None:
             return None
@@ -343,6 +349,7 @@ class Repository:
                 ApiKey.id == key_id,
                 ApiKey.status == KEY_ACTIVE,
                 Customer.status == CUSTOMER_ACTIVE,
+                Customer.tenant_id.in_(tenancy.legacy_scope()),
             )
         )
         async with self._sessions() as session:
@@ -577,6 +584,33 @@ class BalanceRepository:
                 return SettleResult(0, None, already_settled=True)
             raise
         return SettleResult(charge_micro, balance_after)
+
+    async def recovery_owner(
+        self, request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID
+    ) -> bool:
+        # Never use the current price, key status or tenant status to reinterpret a hold.
+        async with self._sessions() as session:
+            match = (
+                select(BalanceHold.request_id)
+                .join(Customer, Customer.id == BalanceHold.customer_id)
+                .join(ApiKey, ApiKey.customer_id == Customer.id)
+                .where(
+                    BalanceHold.request_id == request_id,
+                    Customer.id == customer_id,
+                    ApiKey.id == key_id,
+                    Customer.tenant_id.in_(tenancy.legacy_scope(active=False)),
+                )
+            )
+            if not await session.scalar(match):
+                return False
+            previous = (
+                await session.execute(
+                    select(UsageRecord.customer_id, UsageRecord.key_id).where(
+                        UsageRecord.request_id == request_id
+                    )
+                )
+            ).one_or_none()
+            return previous is None or tuple(previous) == (customer_id, key_id)
 
     async def _usage_record_exists(self, request_id: str) -> bool:
         async with self._sessions() as session:

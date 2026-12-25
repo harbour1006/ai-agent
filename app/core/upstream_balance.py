@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import load_models
 from app.core.audit import validate_operator
 from app.core.margin import UsageTotals, usage_totals, utc
+from app.core.tenancy import business_audit_scope
 from app.db.models import AuditEvent, UpstreamBalanceSnapshot
 
 
@@ -43,6 +44,7 @@ async def record_snapshot(
     await session.flush()
     session.add(
         AuditEvent(
+            identity_scope=business_audit_scope(session),
             operator=operator,
             action="upstream.snapshot",
             object_type="upstream_balance_snapshot",

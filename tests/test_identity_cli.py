@@ -19,7 +19,7 @@ from tests.test_migrations import _config
 def _bootstrap(name: str = "Root") -> list[str]:
     return [
         "user",
-        "bootstrap-admin",
+        "bootstrap-platform",
         "--username",
         name,
         "--email",
@@ -30,7 +30,17 @@ def _bootstrap(name: str = "Root") -> list[str]:
 
 
 def _recover(name: str = "root") -> list[str]:
-    return ["user", "recover-admin", "--username", name, "--operator", "tester"]
+    return [
+        "user",
+        "recover-admin",
+        "--platform",
+        "--reason",
+        "test",
+        "--username",
+        name,
+        "--operator",
+        "tester",
+    ]
 
 
 async def test_password_policy():
@@ -65,7 +75,7 @@ async def test_bootstrap_serialized(db: Db, monkeypatch, capsys):
         async with repo._sessions() as session:
             admin = (await session.scalars(select(User))).one()
             event = (await session.scalars(select(AuditEvent))).one()
-            assert admin.role == "super_admin" and admin.status == "active"
+            assert admin.role == "platform_admin" and admin.status == "active"
             assert await verify_password(password, admin.password_hash)
             assert event.operator == "tester" and event.object_id == str(admin.id)
             assert event.action == "user.bootstrap_admin" and event.details == {"source": "cli"}
@@ -136,7 +146,7 @@ async def test_local_recovery(db: Db, monkeypatch):
                     username_normalized="other",
                     email="other@example.org",
                     email_normalized="other@example.org",
-                    role="super_admin",
+                    role="platform_admin",
                     status="active",
                     display_name="other",
                     password_hash=await hash_password(secrets.token_urlsafe()),
@@ -147,8 +157,12 @@ async def test_local_recovery(db: Db, monkeypatch):
     assert await main_async(_recover(), db.url) == 1
 
 
+@pytest.mark.empty_scope
 def test_upgrade_preserves_business_data(db: Db, monkeypatch):
+    from tests.mt_seed import self_mapping
+
     config = _config(db.url)
+    config.attributes["verify_mt_copy"] = self_mapping
     command.downgrade(config, "0005")
     try:
         issued = db.legacy_key()

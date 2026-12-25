@@ -89,13 +89,13 @@ class SettlementJournal:
         self.path = path
         self._lock = threading.Lock()  # blocking IO runs in worker threads
 
-    def _open(self, flags: int) -> int:
+    def _open(self, flags: int, *, inspect_only: bool = False) -> int:
         fd = os.open(self.path, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid():
                 raise PermissionError("not a service-owned regular file")
-            if stat.S_IMODE(info.st_mode) != 0o600:
+            if not inspect_only and stat.S_IMODE(info.st_mode) != 0o600:
                 os.fchmod(fd, 0o600)
             return fd
         except BaseException:
@@ -121,13 +121,15 @@ class SettlementJournal:
             finally:
                 os.close(directory)
 
-    def load(self) -> tuple[dict[str, Pending], list[int]]:
+    def load(self, *, inspect_only: bool = False) -> tuple[dict[str, Pending], list[int]]:
         pending: dict[str, Pending] = {}
         damaged: list[int] = []
         with self._lock:
             try:
-                fd = self._open(os.O_RDONLY)
+                fd = self._open(os.O_RDONLY, inspect_only=inspect_only)
             except FileNotFoundError:
+                if inspect_only:
+                    raise
                 return pending, damaged
             with os.fdopen(fd, "rb") as file:
                 # Only append creates the log, so an existing empty file is suspect.

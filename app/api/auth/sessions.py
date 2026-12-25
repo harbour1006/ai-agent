@@ -10,6 +10,7 @@ from fastapi import Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import tenancy
 from app.core.errors import GatewayError
 from app.db.models import CUSTOMER_ACTIVE, Customer, User, UserSession, utcnow
 
@@ -66,6 +67,9 @@ async def active_user(
     db: AsyncSession, user_id: UUID, customer_id: UUID | None
 ) -> tuple[User | None, str | None]:
     # Same lock order as customer disablement: customer -> user -> sessions.
+    allowed, business = await tenancy.check_identity(db, user_id)
+    if not allowed:
+        return None, None
     customer_name = None
     if customer_id is not None:
         customer = await db.get(Customer, customer_id, with_for_update={"read": True})
@@ -75,6 +79,10 @@ async def active_user(
     user = await db.get(User, user_id, with_for_update=True)
     if user is None or user.status != "active" or user.customer_id != customer_id:
         return None, None
+    if customer_id and customer.tenant_id != user.tenant_id:
+        return None, None
+    user.business_open = business
+    tenancy.audit_scope(db, user)
     return user, customer_name
 
 
@@ -112,6 +120,21 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
     )
     if session is None:
         raise unauthorized()
+    # Only the adapted identity routes may run without the verified legacy binding.
+    route = request.scope.get("route")
+    path = getattr(route, "path", request.url.path)
+    if path.startswith("/api/admin/"):
+        identity = path in {
+            "/api/admin/workspace",
+            "/api/admin/users",
+            "/api/admin/invitations",
+            "/api/admin/invitations/{link_id}/revoke",
+            "/api/admin/users/{user_id}/reset-link",
+            "/api/admin/users/{user_id}/disable",
+            "/api/admin/users/{user_id}/enable",
+        }
+        if user.role not in tenancy.STAFF or (not identity and not user.business_open):
+            raise GatewayError(403, "无权访问", "permission_error", "forbidden")
     session.last_active_at = now
     return user, session, name
 

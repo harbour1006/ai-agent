@@ -41,5 +41,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
+    "empty_scope: start without a simulated self tenant",
     "live: calls the real MoMA upstream; skipped unless RUN_LIVE_TESTS=1 and UPSTREAM_API_KEY are set",
 ]

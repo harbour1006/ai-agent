@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 
 from app.core.audit import record_audit
 from app.core.errors import GatewayError
+from app.core.invitations import lock_admin
 from app.core.login_limiter import LoginLimiter
 from app.core.passwords import hash_password, normalize, verify_password
 from app.db.models import User, UserSession, utcnow
@@ -46,13 +47,17 @@ class ChangePassword(BaseModel):
 def _identity(user: User, name: str | None) -> dict:
     return {
         "id": user.id,
+        "tenant_id": user.tenant_id,
+        "business_open": user.business_open,
         "username": user.username,
         "email": user.email,
         "display_name": user.display_name,
         "role": user.role,
         "customer_id": user.customer_id,
         "customer_name": name,
-        "permissions": ["manage_users"] if user.role in ("super_admin", "operator") else [],
+        "permissions": ["manage_users"]
+        if user.role == "super_admin" or (user.role == "operator" and user.business_open)
+        else [],
         "last_login_at": user.last_login_at.replace(tzinfo=UTC) if user.last_login_at else None,
         "status": user.status,
     }
@@ -79,10 +84,13 @@ async def _login(request: Request, response: Response, account: str, password: s
     # Don't hold a connection or lock while doing Argon2 work. Recheck under lock afterwards.
     valid = await verify_password(password, row.password_hash if row else None)
     async with sessions.begin() as db:
+        if db.get_bind().dialect.name == "sqlite":
+            await lock_admin(db)
         user, name = (
             await active_user(db, row.id, row.customer_id) if valid and row else (None, None)
         )
         if user is None or user.password_hash != row.password_hash:
+            db.info["identity_scope"] = "anonymous"
             record_audit(db, "web.anonymous", "user.login", "user", "unknown", result="failure")
             return None
         now = utcnow()
@@ -139,7 +147,9 @@ async def login(request: Request, response: Response, data: Login) -> dict:
 async def _workspace(request: Request, *, customer: bool | None = None) -> dict:
     async with request.app.state.sessions.begin() as db:
         user, _, name = await authenticated(request, db)
-        if customer is not None and (user.role == "customer") != customer:
+        if (customer is True and user.role != "customer") or (
+            customer is False and user.role not in ("super_admin", "operator", "finance")
+        ):
             raise GatewayError(403, "无权访问", "permission_error", "forbidden")
         return _identity(user, name)
 

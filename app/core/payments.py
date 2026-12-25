@@ -167,6 +167,10 @@ class Payments:
                 raise _invalid("invalid_idempotency_key")
             digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         async with self._transaction() as session:
+            from app.core.tenancy import legacy_scope
+
+            if not await session.scalar(legacy_scope().with_for_update(read=True)):
+                raise _invalid("customer_not_found", 404)
             # Serialize competing first uses of a customer's idempotency key.
             if await session.get(Customer, customer_id, with_for_update=True) is None:
                 raise _invalid("customer_not_found", 404)
@@ -255,6 +259,10 @@ class Payments:
 
     async def pay(self, order_id: UUID) -> tuple[bytes, str]:
         async with self._transaction() as session:
+            from app.core.tenancy import legacy_scope
+
+            if not await session.scalar(legacy_scope().with_for_update(read=True)):
+                raise _invalid("order_not_found", 404)
             order, tx = await self._locked(session, order_id)
             now = utcnow()
             if order.status != "pending" or order.expires_at.replace(tzinfo=UTC) <= now:

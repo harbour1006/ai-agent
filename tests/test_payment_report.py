@@ -14,6 +14,7 @@ from app.db.repo import Repository
 from app.db.session import create_engine, create_session_factory
 from scripts import gwctl
 from tests.conftest import make_settings
+from tests.mt_seed import SELF, self_tenant
 
 START = datetime(2026, 12, 16, 16, tzinfo=UTC)  # Dec 17 midnight in Beijing
 END = START + timedelta(days=1)
@@ -24,6 +25,8 @@ COMMAND = ["payments", "reconcile", "--from", "2026-12-17", "--to", "2026-12-17"
 async def sessions(tmp_path, monkeypatch):
     # Isolated SQLite file: deliberately inconsistent rows must not affect balance fixtures.
     url = f"sqlite+aiosqlite:///{tmp_path / 'gateway_test.sqlite3'}"
+    monkeypatch.setenv("MT_ISOLATED_TENANT_ID", str(SELF))
+    monkeypatch.setenv("DATABASE_URL", url)
     settings = make_settings(
         "http://127.0.0.1:9999",
         url,
@@ -37,6 +40,8 @@ async def sessions(tmp_path, monkeypatch):
     try:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+        async with create_session_factory(engine).begin() as db:
+            db.add(self_tenant())
         yield create_session_factory(engine)
     finally:
         await engine.dispose()

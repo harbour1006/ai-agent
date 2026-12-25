@@ -175,9 +175,14 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
     engine = create_engine(url)
     try:
-        records = await Repository(create_session_factory(engine)).usage_records(
-            start=start, end=end
-        )
+        from app.core.tenancy import verified
+
+        sessions = create_session_factory(engine)
+        async with sessions() as session:
+            if not await verified(session):
+                print("经营范围未核验或已停用", file=sys.stderr)
+                return 2
+        records = await Repository(sessions).usage_records(start=start, end=end)
     finally:
         await engine.dispose()
     in_window = [d for d in details if d.start_time is None or start <= d.start_time < end]

@@ -1,8 +1,54 @@
-# 河北OPC Token平台（阶段 8F：客户自助控制台）
+# 河北OPC Token平台（MT-A：租户主体与身份隔离）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
-> **尚不得公网部署**（PRD 第 5 节的前置条件未关闭）。本页操作说明针对 8F 单经营主体。多租户仍处于设计阶段：[交接索引](docs/PROJECT_STATUS.md) · [总体设计](docs/MULTI_TENANT_DESIGN.md) · [迁移规范](docs/MULTI_TENANT_MIGRATION.md) · [MT-A 草案](MT-A-TASKS.md)。旧版全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换，也不可用作只读预检。
+> **仅本机隔离验收，不得公网部署。** MT-A 是身份隔离，不是多租户经营上线。下列旧阶段命令为历史参考，不能照搬到 `0010` 或业务库。旧全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换。见[入口盘点、映射与恢复](docs/MT_A_ENTRIES.md)、[交接索引](docs/PROJECT_STATUS.md)、[MT-A 任务](MT-A-TASKS.md)。
+
+## MT-A 手动验收（WSL / Bash）
+
+使用三个终端、不同浏览器配置文件。先确认 18088/15173 空闲；若被占用，不接管旧进程，可在终端一改用 `PORTAL_ALT_PORTS=1`，同时将后端和前端端口分别替换为 18089/15174。以下默认使用 18088/15173。需已安装 uv、Node 及冻结依赖。
+
+**终端一，仓库根目录**：临时目录只用于本次验收。记录输出的目录路径给终端三，勿复制口令或凭据。自动初始化 `platform`（平台）和 `admin`（合成自营）两个不同账号；仅此临时夹具共用输入的演示密码，不要使用正式口令。
+
+```bash
+(
+  set -e
+  export PORTAL_ALT_PORTS=0 DATABASE_URL='sqlite+aiosqlite:///:memory:' ALERT_WEBHOOK_URL='' RUN_LIVE_TESTS=0
+  export PORTAL_TEST_DIR="$(mktemp -d)"
+  printf '临时目录：%s\n' "$PORTAL_TEST_DIR"
+  export E2E_MOCK_SECRET="$(uv run python -c 'import secrets; print(secrets.token_hex(32))')"
+  read -rsp '本次临时口令（12～128字符）：' E2E_PASS; printf '\n'; export E2E_PASS
+  uv run python -m tests.portal_server
+)
+```
+
+**终端二，仓库根目录**：
+
+```bash
+cd frontend
+API_ORIGIN=http://127.0.0.1:18088 npx --yes pnpm@10.15.1 exec vite --host 127.0.0.1 --port 15173 --strictPort
+```
+
+1. 浏览器打开 `http://127.0.0.1:15173`，用 `platform` 登录，进入 `/platform`。检查自营租户已存在；不得进入 `/admin`、`/console` 或查看客户和资金。创建 `north`（北方演示）和 `south`（南方演示），不勾自营。填写原因并确认，检查默认停用；重复代码和第二自营应被拒。编辑名称、筛选名称和状态，再分别启用。
+2. 对 `north` 点“邀请首管”，输入 `north`、`north@example.org`、显示名及原因。确认后仅此次展示邀请链接，记录**操作后的修订号**。用独立浏览器打开链接，只设置密码不填码，应不能激活。正式流程必须由不同人员经不同渠道交付链接与码；这里仅在本机演练。
+3. **终端三，仓库根目录**：独立核对批准的租户、用户名和邮箱，按提示输入终端一的临时目录及实际修订号。命令只指向已存在的临时库，不使用默认库。再次提示时输入 `north/north`，一次性码只交付给核实的接收人，不发到聊天或截图。
+
+```bash
+(
+  set -e
+  read -rp '终端一的临时目录：' folder
+  db="$folder/gateway_test.sqlite3"
+  test -f "$db" && test ! -L "$db" || exit 1
+  read -rp '本次首邀修订号：' rev
+  DATABASE_URL="sqlite+aiosqlite:///$db" uv run python scripts/gwctl.py user first-admin-code --tenant north --username north --email north@example.org --revision "$rev" --operator verifier
+)
+```
+
+4. 在邀请页填写首管激活码和新密码，激活后以 `north` 登录。仅应看到租户工作区、人员管理及账号安全，不应出现客户、资金、价格和报表。对 `south` 采用相同流程，替换命令中的租户、用户名、邮箱和确认文字。先测试重发：旧链接与旧码不能激活，重发需原接收人资料及新修订号。已完成激活不能再首邀。
+5. 北方管理员邀请运营和财务（普通邀请不需要首管码）。南方搜索不到北方人员，替换对象 ID 无法重置或停用；自营 `admin` 可访问原隔离演示业务，但看不到北方、南方或平台的身份审计。平台停用北方前检查影响数，停用后刷新北方页面应退出，其他主体不受影响。再启用北方，旧会话与未消费链接仍失效，已激活人员重新登录。
+6. 前后端分别 `Ctrl+C`，正常退出后临时数据库删除。此演示不表示真实库已迁移。若需盘点副本、处理无有效管理员或演练回退，先读[受控操作说明](docs/MT_A_ENTRIES.md)。不要在已有库直接执行升级或启动网关做盘点。
+
+## 以下为 8F 及更早版本历史操作参考
 
 ## 环境准备
 
@@ -357,7 +403,7 @@ export WEB_ORIGIN=http://localhost:5173 MODELS='[]' MOCK_PAYMENT_ENABLED=false A
 export SETTLEMENT_JOURNAL_PATH="$PWD/var/portal/settlement_journal.jsonl"
 uv run alembic upgrade head
 # 以下两条只需首次执行；交互输入两次密码，不要把密码放在命令行中
-uv run python scripts/gwctl.py user bootstrap-admin --username admin --email admin@example.org --operator local
+# 旧 bootstrap-admin 已停用；0010 使用上文 MT-A 本机初始化流程。
 uv run python scripts/gwctl.py customer create --name 演示企业 --operator local
 uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers --no-access-log
 ```
@@ -376,7 +422,7 @@ npx --yes pnpm@10.15.1 dev
 
 1. 首个管理员登录，在账号管理新建邀请，选客户角色和已有客户，复制一次性链接，经安全渠道交给本人。用独立浏览器窗口打开，设置 12～128 字符的口令，再用邮箱或用户名登录。邀请 24 小时有效，重发废止旧链接；地址片段读取后即清除，不要刷新激活页。
 2. 管理员核实身份后可签发 30 分钟重置链接，签发时旧登录即失效，过期或撤销后需要重新签发。停用单个网页用户不影响模型 Key；重新启用须重新邀请或重置。停用整个客户会撤销其会话与链接，重新启用不恢复旧会话。
-3. 唯一有效超级管理员忘记口令时，仅服务器授权人员可在相同数据库配置下执行 `uv run python scripts/gwctl.py user recover-admin --username admin --operator local`，再次输入目标用户名并隐藏输入两次新密码。操作会撤销旧会话与链接。使用 `uv run python scripts/gwctl.py audit list` 查询审计。
+3. MT-A 不支持无范围恢复，改用[分域恢复流程](docs/MT_A_ENTRIES.md)。
 4. 前端检查：在 frontend 下依次执行 `pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`。首次 `pnpm exec playwright install chromium`，或设置 `CHROMIUM_PATH` 为兼容的本机浏览器路径，再运行 `pnpm test:e2e`。没有全局 pnpm 时用 `npx --yes pnpm@10.15.1` 替代。端到端测试自行使用临时库和 15173/18088 端口，勿共享测试运行输出。设置 `PREVIEW_DIR=../var/preview` 可生成演示账号页面截图。
 
 ## 阶段 8B：运营首页与客户开户

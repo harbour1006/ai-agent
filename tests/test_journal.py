@@ -200,3 +200,22 @@ def test_allowlist_drops_sensitive_extras(db: Db, path: Path) -> None:
     journal.append(Pending(charge_micro=474, usage=Usage.model_validate(values)))
     assert secret not in path.read_text()
     assert journal.load() == ({item.usage.request_id: item}, [])
+
+
+def test_misbound_replay_preserves_hold(db: Db, path: Path):
+    item = _pending(db)
+    owner = item.usage.customer_id
+    item.usage.key_id = db.issue_key().key_id
+    SettlementJournal(path).append(item)
+    alerts = Mock()
+
+    async def run(repo):
+        settler = _settler(repo, path, alerts)
+        await settler.recover()
+        assert settler.pending_recovery(item.usage.request_id)
+        assert await settler.sweep(0) == 0
+        await settler.aclose()
+
+    db.balances(run)
+    assert alerts.notify.call_args.args[1]["operation"] == "owner_mismatch"
+    assert db.balance(owner).reserved_micro == 500 and not db.records()

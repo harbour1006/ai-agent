@@ -3,7 +3,9 @@ export type User = {
   username: string
   email: string
   display_name: string
-  role: 'super_admin' | 'operator' | 'finance' | 'customer'
+  tenant_id?: string | null
+  business_open?: boolean
+  role: 'platform_admin' | 'super_admin' | 'operator' | 'finance' | 'customer'
   customer_id: string | null
   customer_name: string | null
   permissions: string[]

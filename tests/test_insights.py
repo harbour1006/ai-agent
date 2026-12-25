@@ -11,6 +11,7 @@ import pytest
 from app.core.margin import margin_report
 from app.core.passwords import hash_password
 from app.db.models import AuditEvent, ReconciliationFinding, ReconciliationRun, UsageRecord, User
+from tests.mt_seed import SELF
 from tests.test_admin_operations import headers, login, rows
 from tests.test_comparison import DETAILS, FIXTURE
 from tests.test_web_auth import ORIGIN, seed
@@ -32,6 +33,7 @@ def make_user(db, role, username):
         async with repo._sessions.begin() as session:
             session.add(
                 User(
+                    tenant_id=SELF,
                     username=username,
                     username_normalized=username,
                     email=f"{username}@example.org",
@@ -275,6 +277,7 @@ def test_snapshot_and_audit_permissions(gateway_factory, db):
                 session.add_all(
                     [
                         AuditEvent(
+                            identity_scope=str(SELF),
                             operator="web.x",
                             action="balance.credit",
                             object_type="ledger_entry",
@@ -282,6 +285,7 @@ def test_snapshot_and_audit_permissions(gateway_factory, db):
                             details={"amount_micro": 1, "source": "web"},
                         ),
                         AuditEvent(
+                            identity_scope=str(SELF),
                             operator="web.x",
                             action="key.issue",
                             object_type="key",

@@ -25,6 +25,7 @@ from app.db.repo import BalanceRepository, BalanceView, Repository
 from app.db.session import create_engine, create_session_factory
 from app.main import create_app
 from tests.fake_upstream.app import SCENARIOS, FakeUpstreamState, create_fake_upstream
+from tests.mt_seed import SELF, self_tenant
 from tests.servers import ServerThread, unused_port
 
 # Tests talk to servers on 127.0.0.1. Never route that through a developer's HTTP proxy: httpx
@@ -109,6 +110,7 @@ ALL_TABLES = (
     "usage_records",
     "api_keys",
     "customers",
+    "tenants",
 )
 # 1,000 yuan: enough that holds never refuse ordinary test requests.
 DEFAULT_TEST_BALANCE_MICRO = 1_000 * 1_000_000
@@ -206,10 +208,38 @@ class Db:
 
     def legacy_key(self) -> IssuedKey:
         """Seed pre-0009 schemas without querying the future policy table."""
-        from app.core.keys import generate_key
-        from app.db.models import ApiKey
+        from sqlalchemy import insert
 
-        cid = self.create_customer()
+        from app.core.keys import generate_key
+        from app.db.models import ApiKey, Customer, CustomerBalance, utcnow
+
+        cid = uuid.uuid4()
+
+        async def seed(repo):
+            async with repo._sessions.begin() as session:
+                await session.execute(insert(Customer.__table__).values(id=cid, name="legacy"))
+                session.add(
+                    CustomerBalance(
+                        customer_id=cid,
+                        balance_micro=DEFAULT_TEST_BALANCE_MICRO,
+                        reserved_micro=0,
+                        updated_at=utcnow(),
+                    )
+                )
+
+                session.add(
+                    LedgerEntry(
+                        customer_id=cid,
+                        amount_micro=DEFAULT_TEST_BALANCE_MICRO,
+                        balance_after_micro=DEFAULT_TEST_BALANCE_MICRO,
+                        entry_type="credit",
+                        created_at=utcnow(),
+                        reason="fixture",
+                        operator="pytest",
+                    )
+                )
+
+        self.run(seed)
         k = generate_key()
 
         async def add(repo):
@@ -275,15 +305,19 @@ class Db:
 
 
 @pytest.fixture
-def db(database_url: str) -> Iterator[Db]:
+def db(database_url: str, monkeypatch, request) -> Iterator[Db]:
+    monkeypatch.setenv("MT_ISOLATED_TENANT_ID", str(SELF))
+
     async def clean(repo: Repository) -> None:
         async with repo._sessions.begin() as session:
             if session.bind.dialect.name == "postgresql":
                 # The append-only trigger rejects DELETE on ledger_entries (by design).
                 await session.execute(text(f"TRUNCATE {', '.join(ALL_TABLES)}"))
-                return
-            for table in ALL_TABLES:
-                await session.execute(text(f"DELETE FROM {table}"))
+            else:
+                for table in ALL_TABLES:
+                    await session.execute(text(f"DELETE FROM {table}"))
+            if not request.node.get_closest_marker("empty_scope"):
+                session.add(self_tenant())
 
     run_db(database_url, clean)
     database = Db(database_url)

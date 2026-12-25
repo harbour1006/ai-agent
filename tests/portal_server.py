@@ -39,6 +39,7 @@ from app.db.session import create_engine, create_session_factory
 from app.main import create_app
 from scripts.gwctl import main_async
 from tests.fake_upstream.app import FakeUpstreamState, create_fake_upstream
+from tests.mt_seed import SELF, seed_portal
 from tests.servers import ServerThread
 
 ALTERNATE = os.environ.get("PORTAL_ALT_PORTS") == "1"
@@ -183,6 +184,7 @@ async def seed_demo(database_url: str) -> None:
             session.add_all(rows)
             session.add(
                 AuditEvent(
+                    identity_scope=str(SELF),
                     operator="e2e",
                     action="balance.credit",
                     object_type="ledger_entry",
@@ -254,9 +256,12 @@ if __name__ == "__main__":
         config.attributes["configure_logging"] = False
         config.set_main_option("sqlalchemy.url", url)
         command.upgrade(config, "head")
-        with patch("getpass.getpass", return_value=os.environ.pop("E2E_PASS")):
+        os.environ["MT_ISOLATED_TENANT_ID"] = str(SELF)
+        password = os.environ.pop("E2E_PASS")
+        asyncio.run(seed_portal(url, password))
+        with patch("getpass.getpass", return_value=password):
             for args in (
-                "user bootstrap-admin --username admin --email admin@example.org",
+                "user bootstrap-platform --username platform --email platform@example.org",
                 "customer create --name 演示企业",
             ):
                 if asyncio.run(main_async(args.split() + ["--operator", "e2e"], url)):

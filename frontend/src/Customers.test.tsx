@@ -20,7 +20,7 @@ const detail = `${root}/${row.id}`
 function Page({ role }: { role: User['role'] }) {
   const { pathname } = useLocation()
   const user: User = { role, id: 'actor', username: 'operator', display_name: '管理员', email: 'test@example.org',
-    status: 'active', customer_id: null, customer_name: null, last_login_at: null, permissions: ['manage_users'] }
+    status: 'active', customer_id: null, customer_name: null, last_login_at: null, business_open: true, permissions: ['manage_users'] }
   return <Customers user={user} customerId={pathname === root ? undefined : row.id} />
 }
 function show(route: string, role: User['role'] = 'operator') {

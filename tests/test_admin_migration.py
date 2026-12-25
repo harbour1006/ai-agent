@@ -11,14 +11,18 @@ from tests.conftest import Db
 from tests.test_migrations import _config
 
 
+@pytest.mark.empty_scope
 def test_admin_migration(db: Db):
+    from tests.mt_seed import self_mapping
+
     config = _config(db.url)
+    config.attributes["verify_mt_copy"] = self_mapping
     actor_id = uuid4()
 
     async def add_actor(repo):
         async with repo._sessions.begin() as session:
-            session.add(
-                User(
+            await session.execute(
+                User.__table__.insert().values(
                     id=actor_id,
                     username="admin",
                     username_normalized="admin",

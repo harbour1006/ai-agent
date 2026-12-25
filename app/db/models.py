@@ -41,9 +41,44 @@ class Base(DeclarativeBase):
     pass
 
 
+class Tenant(Base):
+    __tablename__ = "tenants"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active','disabled') AND revision > 0", name="ck_tenant_status"
+        ),
+        CheckConstraint("NOT legacy_verified OR self_operated", name="ck_tenant_legacy"),
+        CheckConstraint(
+            "code=lower(code) AND length(code) BETWEEN 3 AND 48", name="ck_tenant_code"
+        ),
+        Index(
+            "ux_single_self",
+            "self_operated",
+            unique=True,
+            postgresql_where=text("self_operated"),
+            sqlite_where=text("self_operated"),
+        ),
+    )
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    code: Mapped[str] = mapped_column(String(48), unique=True)
+    name: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(16), default="disabled")
+    self_operated: Mapped[bool] = mapped_column(default=False)
+    legacy_verified: Mapped[bool] = mapped_column(default=False)
+    first_admin_id: Mapped[uuid.UUID | None]
+    onboarded: Mapped[bool] = mapped_column(default=False)
+    revision: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class Customer(Base):
     __tablename__ = "customers"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"))
     __table_args__ = (
+        UniqueConstraint("tenant_id", "id", name="uq_customer_owner"),
         CheckConstraint(
             f"status IN ('{CUSTOMER_ACTIVE}', '{CUSTOMER_DISABLED}')", name="ck_customers_status"
         ),
@@ -57,10 +92,18 @@ class Customer(Base):
 
 class User(Base):
     __tablename__ = "users"
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("tenants.id"), index=True)
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["customers.tenant_id", "customers.id"],
+            name="fk_member_owner",
+        ),
         CheckConstraint(
-            "(role = 'customer' AND customer_id IS NOT NULL) OR "
-            "(role IN ('super_admin','operator','finance') AND customer_id IS NULL)",
+            "(role = 'platform_admin' AND tenant_id IS NULL AND customer_id IS NULL) OR "
+            "(role = 'customer' AND tenant_id IS NOT NULL AND customer_id IS NOT NULL) OR "
+            "(role IN ('super_admin','operator','finance') AND tenant_id IS NOT NULL "
+            "AND customer_id IS NULL)",
             name="ck_users_role_customer",
         ),
         CheckConstraint(
@@ -117,6 +160,8 @@ class UserSession(Base):
 
 class UserInvitation(Base):
     __tablename__ = "user_invitations"
+    first_admin: Mapped[bool] = mapped_column(default=False, server_default=text("false"))
+    code_digest: Mapped[str | None] = mapped_column(String(64))
     __table_args__ = (
         CheckConstraint("purpose IN ('activate','reset')", name="ck_user_invitations_purpose"),
         Index(
@@ -458,6 +503,7 @@ class AuditEvent(Base):
     """Append-only; details must contain only allowlisted, redacted fields."""
 
     __tablename__ = "audit_events"
+    identity_scope: Mapped[str | None] = mapped_column(String(36))
     __table_args__ = (
         Index("ix_audit_events_object_created", "object_type", "object_id", "created_at"),
         Index("ix_audit_events_operator_created", "operator", "created_at"),

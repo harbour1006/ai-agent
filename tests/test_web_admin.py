@@ -18,6 +18,7 @@ from app.core.passwords import hash_password
 from app.db.models import AuditEvent, User, UserInvitation, utcnow
 from app.db.repo import Repository
 from app.db.session import create_engine, create_session_factory
+from tests.mt_seed import SELF
 
 ORIGIN = "https://example.test"
 INVITES = "/api/admin/invitations"
@@ -61,6 +62,7 @@ async def login(client, name, password):
 async def signed_in(web, role, name):
     password = secrets.token_urlsafe(24)
     user = User(
+        tenant_id=SELF,
         username=name,
         username_normalized=name,
         email=name + "@example.test",

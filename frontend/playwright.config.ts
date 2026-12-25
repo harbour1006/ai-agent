@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {backend, webPort} from './e2e/local'
 const baseURL=`http://127.0.0.1:${webPort}`
+process.env.MT_ISOLATED_TENANT_ID = 'cfaf3b66-c11a-4dbd-9fe3-1b4360df44ec'
 process.env.PORTAL_TEST_DIR ??= mkdtempSync(join(tmpdir(),'portal-8d-'))
 process.env.E2E_MOCK_SECRET ??= randomBytes(32).toString('hex')
 process.env.E2E_PASS ??= randomBytes(24).toString('hex')
