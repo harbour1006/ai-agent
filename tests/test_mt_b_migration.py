@@ -131,10 +131,10 @@ def test_approval_chain(db, tmp_path, capsys, monkeypatch):
             assert apply(**bad) == 1
         original_scan = mt_enterprise.scan_tables
 
-        def interrupted(conn, rev, tables):
+        def interrupted(conn, rev, tables, **kwargs):
             if rev == "0011":
                 raise RuntimeError("interrupted after DDL")
-            return original_scan(conn, rev, tables)
+            return original_scan(conn, rev, tables, **kwargs)
 
         with monkeypatch.context() as patch:
             patch.setattr(mt_enterprise, "scan_tables", interrupted)
@@ -157,5 +157,7 @@ def test_approval_chain(db, tmp_path, capsys, monkeypatch):
         with pytest.raises(RuntimeError, match="non-empty identity"):
             command.downgrade(config, "0010")
     finally:
-        config.attributes.update(verify_mt_copy=self_mapping, verify_mt_b=self_mapping)
+        config.attributes.update(
+            verify_mt_copy=self_mapping, verify_mt_b=self_mapping, verify_mt_cd=self_mapping
+        )
         command.upgrade(config, "head")

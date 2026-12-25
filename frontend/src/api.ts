@@ -6,6 +6,8 @@ export type User = {
   tenant_id?: string | null
   business_open?: boolean
   enterprise_open?: boolean
+  procurement_open?: boolean
+  directory_open?: boolean
   role: 'platform_admin' | 'super_admin' | 'operator' | 'finance' | 'customer'
   customer_id: string | null
   customer_name: string | null

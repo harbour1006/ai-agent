@@ -9,6 +9,7 @@ import s from './ApiKeys.module.css'
 
 type Customer = { id: string; name: string; status?: string }
 type KeyRow = {
+  exercise_callable?: boolean
   id: string; name: string; customer_id: string; customer_name: string; customer_status: string
   masked_key: string; status: 'active' | 'revoked'; allowed_models: string[]; version: string
   rpm_limit: number; concurrency_limit: number; created_at: string; last_used_at: string | null; revoked_at: string | null
@@ -222,7 +223,12 @@ function Keys({ user }: { user: User }) {
       }
       refresh()
     } catch (err) {
-      if (action.kind === 'issue' && (!(err instanceof ApiError) || err.status >= 500 || err.status === 409)) {
+      if (err instanceof ApiError && err.status === 409 && err.code === 'customer_policy_conflict') {
+        setError(user.directory_open
+          ? '操作被拒绝。请先在「客户管理 → 企业详情 → 编辑授权策略」确认保存策略，再核对授权模型、有效 Key 名额及 RPM、并发上限。'
+          : '操作被拒绝，请核对企业授权模型、有效 Key 名额及 RPM、并发上限。')
+        refresh()
+      } else if (action.kind === 'issue' && (!(err instanceof ApiError) || err.status >= 500 || err.status === 409)) {
         close(); setNotice(uncertain); refresh()
       } else if (err instanceof ApiError && err.status === 409) {
         setError('状态已变化，请关闭并刷新列表后重新操作。'); refresh()
@@ -230,7 +236,7 @@ function Keys({ user }: { user: User }) {
     } finally { requestId.current = ''; setBusy(false) }
   }
   return <section className={s.page}>
-    <div className={s.heading}><div><h1>API Key 管理</h1><p>{exercise ? '演练 Key 仅验证授权，暂不可调用。' : '管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。'}</p></div>
+    <div className={s.heading}><div><h1>API Key 管理</h1><p>{user.directory_open ? '新签测试 Key 仅供本机假上游核价。旧演练 Key 仍占名额，但不能调用。' : exercise ? '演练 Key 仅验证授权，暂不可调用。' : '管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。'}</p></div>
       <Button type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={() => setAction({ kind: 'issue' })}>签发 Key</Button></div>
     {notice && <Alert type="warning" showIcon message={notice} closable onClose={() => setNotice('')} />}
     <div className={s.panel}>
@@ -251,6 +257,7 @@ function Keys({ user }: { user: User }) {
             <tbody>{list.data.items.map(row => <tr key={row.id}>
               <td><strong>{row.name}</strong> <code>{row.masked_key}</code><div>{row.customer_name} {row.customer_status !== 'active' && <Tag>客户已停用</Tag>}</div><small>{row.id}</small></td>
               <td><Tag color={row.status === 'active' ? 'blue' : 'default'}>{row.status === 'active' ? '未吊销' : '已吊销'}</Tag>
+                {user.directory_open && <Tag>{row.exercise_callable ? '本机测试用途' : '旧演练用途 · 不可调用'}</Tag>}
                 <div>{row.allowed_models.includes('*') ? '全部当前及未来模型' : !row.allowed_models.length ? '禁用全部模型' : unique(row.allowed_models).map(m =>
                   <span key={m} className={s.model}>{m}{options.data && !options.isError && !models.some(v => v.toLowerCase() === m.toLowerCase()) && '（不可用）'}</span>)}</div></td>
               <td>RPM {row.rpm_limit}<br />并发 {row.concurrency_limit}</td>
@@ -265,7 +272,7 @@ function Keys({ user }: { user: User }) {
     </div>
     {action && <Modal open title={{ issue: '签发 Key', edit: '编辑 Key', revoke: '吊销 Key', usage: 'Key 用量' }[action.kind]}
       onCancel={close} closable={!busy} keyboard={!busy} maskClosable={false} footer={null}>
-      {exercise && <Alert type="info" message="仅验证授权，暂不可调用。" />}
+      {exercise && <Alert type="info" message={user.directory_open ? '请先保存企业策略完成复核。仅获准企业可使用测试 Key，编辑旧 Key 不会更改用途。' : '仅验证授权，暂不可调用。'} />}
       {error && <Alert type="error" message={error} />}
       {action.kind === 'usage' ? <KeyUsage userId={user.id} row={action.row} /> : action.kind === 'revoke' ? <>
         <Subject row={action.row} /><Alert type="warning" showIcon message="吊销后立即拒绝新请求，且不可恢复。" />
@@ -275,7 +282,7 @@ function Keys({ user }: { user: User }) {
         action.kind === 'issue' && disabled ? <Alert type="warning" message="客户已停用，无法签发" /> :
         <Editor user={user} row={action.kind === 'edit' ? action.row : undefined} customer={customer.data} models={models} busy={busy} save={save} />}
     </Modal>}
-    {secret && <Secret exercise={exercise} value={secret} close={close} />}
+    {secret && <Secret directory={user.directory_open} exercise={exercise} value={secret} close={close} />}
   </section>
 }
 

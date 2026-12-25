@@ -90,7 +90,7 @@ def snapshot(conn) -> dict:
     return scan_tables(conn, "0009", SOURCE)
 
 
-def scan_tables(conn, revision, source):
+def scan_tables(conn, revision, source, *, original_b=False):
     pg = conn.dialect.name == "postgresql"
     if (conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all() != [
         revision
@@ -113,7 +113,7 @@ def scan_tables(conn, revision, source):
         count = 0
         # Keyset pages avoid server-side cursors holding a relation open across DDL.
         columns = list(table.columns)
-        if revision == "0011" and name in ("api_keys", "customer_policies"):
+        if original_b and name in ("api_keys", "customer_policies"):
             columns.remove(table.c.tenant_id)
         page = select(*columns).order_by(*pk).limit(500)
         query = page

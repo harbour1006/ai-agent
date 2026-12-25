@@ -109,7 +109,7 @@ function Channel({ data: {channel:c, models}, open, admin }: { data: Directory; 
 
 export default function Catalog({ user, view, label }: Props) {
   const client = useQueryClient()
-  const query = useQuery({ queryKey:['catalog', user.id, user.role], queryFn:() => api<Directory>(endpoint) })
+  const query = useQuery({ queryKey:['catalog', user.id, user.tenant_id, user.role, user.directory_open], queryFn:({signal}) => api<Directory>(endpoint,undefined,{signal}) })
   const [draft, setDraft] = useState<{data: Directory; change: Change}>()
   const [notice, setNotice] = useState('')
   const admin = user.role === 'super_admin'
@@ -125,16 +125,17 @@ export default function Catalog({ user, view, label }: Props) {
       {data && !query.isError && <small>修订 {data.revision}{!open && ' · 只读'}</small>}
       <Button icon={<ReloadOutlined />} loading={query.isFetching} onClick={refresh}>刷新目录</Button>
     </div>
+    {user.directory_open && <Alert type="info" showIcon message="本租户测试目录 · 仅供本机假上游核价。发布不会为企业自动授权。" />}
     {notice && <Alert showIcon type="success" message={notice} />}
     {query.isPending ? <Spin tip="加载目录"><div /></Spin> : query.isError || !data ?
       <Alert type="error" showIcon message="无法读取配置，请刷新目录重试。" /> : <>
-        {admin && !data.writable && <Alert type="info" message="当前配置只读，切换到数据库管理后才能修改。" />}
+        {admin && !data.writable && <Alert type="info" message={user.directory_open ? "当前配置只读，请核对采购许可。" : "当前配置只读，切换到数据库管理后才能修改。"} />}
         {view !== 'channels' && (!data.channel.enabled || !data.channel.ready) && <Alert type="warning" message="渠道不可用，已上架模型暂不能调用。" />}
         {view === 'models' && <Models models={data.models} open={open} admin={admin} />}
         {view === 'prices' && <Pricing models={data.models} open={open} dual={admin || user.role === 'finance'} />}
         {view === 'channels' && <Channel data={data} open={open} admin={admin} />}
       </>}
-    {draft && open && !query.isError && <CatalogEditor {...draft} endpoint={endpoint} close={() => setDraft(undefined)}
+    {draft && open && !query.isError && <CatalogEditor exercise={user.directory_open} {...draft} endpoint={endpoint} close={() => setDraft(undefined)}
       done={message => { setNotice(message); refresh() }} />}
   </div>
 }

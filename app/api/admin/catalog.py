@@ -14,6 +14,7 @@ from app.api.admin import forbidden, no_store, write
 from app.api.admin.reads import Reader
 from app.api.admin.writes import Empty, NewCustomer, _token
 from app.core import catalog as cat
+from app.core import directory as scoped
 from app.core.admin_operations import AdminOperations
 from app.core.errors import GatewayError
 from app.db.models import ApiKey, AuditEvent, ModelChannel, PriceVersion
@@ -74,6 +75,12 @@ def counts(grants, ids):
 async def directory(request: Request, actor: Reader):
     ctx = request.app.state.proxy
     settings = ctx.settings
+    if actor.directory_open:
+        try:
+            async with request.app.state.sessions.begin() as db:
+                return await scoped.list_directory(db, actor)
+        except (SQLAlchemyError, ValueError):
+            raise cat.unavailable() from None
     admin = actor.role == "super_admin"
     financial = actor.role != "operator"
     result = {
@@ -230,10 +237,14 @@ async def publish(request: Request, cmd: Change):
             if actor.role != "super_admin" or settings.model_config_source != "database":
                 raise forbidden()
             record = await AdminOperations(db, actor, [])._submission(
-                "catalog.change", _token(request), cmd.model_dump(mode="json")
+                "directory.change" if actor.directory_open else "catalog.change",
+                _token(request),
+                cmd.model_dump(mode="json"),
             )
             if record.resource_id:
                 return {"replayed": True}
+            if actor.directory_open:
+                return await scoped.publish(db, actor, cmd, record)
             c = await db.get(ModelChannel, cat.CHANNEL, with_for_update=True)
             if not c or c.revision != cmd.revision:
                 raise conflict()

@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
-import { api, type User } from './api'
+import { api, ApiError, type User } from './api'
 import ApiKeys from './ApiKeys'
 
 vi.mock('./api', async original => ({ ...await original<typeof import('./api')>(), api: vi.fn() }))
@@ -17,7 +17,7 @@ const row = {
 }
 const base = '/api/admin/api-keys'
 const secret = '<API_KEY>'
-function show(role: User['role'], { issue = false, key = row, replayed = false } = {}) {
+function show(role: User['role'], { issue = false, key = row, replayed = false, conflict = false } = {}) {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {} }))
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation(element => style(element))
@@ -25,12 +25,13 @@ function show(role: User['role'], { issue = false, key = row, replayed = false }
     if (url.endsWith('/model-options')) return { models: ['Model-A'] }
     if (url.endsWith(`/customers/${customer.id}`)) return customer
     if (url.startsWith(`${base}?`)) return { items: [key], total: 21, page_size: 20 }
+    if (url === base && body && conflict) throw new ApiError(409, 'customer_policy_conflict')
     if (url === base && body) return { id: row.id, plaintext: replayed ? null : secret, replayed }
     if (url.endsWith('/usage')) return { requests: 0, trend: [], estimated: 0, missing: 0, as_of: row.created_at }
     return { items: [customer], total: 1 }
   })
   const client = new QueryClient()
-  const actor: User = { role, id: 'actor', display_name: '运营', username: 'test', email: '', customer_name: null,
+  const actor: User = { role, ...(conflict && {directory_open:true,enterprise_open:true}), id: 'actor', display_name: '运营', username: 'test', email: '', customer_name: null,
     customer_id: null, last_login_at: null, permissions: [], status: 'active' }
   render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}>
     <MemoryRouter initialEntries={[`/admin/api-keys?customer_id=${customer.id}${issue ? '&issue=1' : ''}`]}>
@@ -107,4 +108,15 @@ it('keeps revoked keys read-only, rejects secret searches and shows an undefined
   expect(request.mock.calls.some(([path]) => path.includes('API_KEY'))).toBe(false)
   fireEvent.click(screen.getByText('用量'))
   await screen.findByText(/完成率（按已记录请求）—/)
+})
+
+it('does not suggest revoking a Key when policy rejected issuance', async () => {
+  show('super_admin', {issue:true, conflict:true})
+  fireEvent.change(await screen.findByLabelText('Key 名称'), {target:{value:'测试'}})
+  fireEvent.mouseDown(screen.getByLabelText('允许模型'))
+  fireEvent.click(await screen.findByText('Model-A'))
+  fireEvent.click(screen.getByText('确认签发'))
+  expect(await screen.findByText(/客户管理 → 企业详情 → 编辑授权策略/)).toBeVisible()
+  expect(screen.queryByText(/明文无法找回/)).toBeNull()
+  expect(screen.queryByTestId('issued-key')).toBeNull()
 })

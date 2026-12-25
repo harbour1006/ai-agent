@@ -57,8 +57,8 @@ class Approval(BaseModel, extra="forbid", str_strip_whitespace=True):
             raise ValueError
 
 
-def inventory(db, args, source):
-    report = scan_tables(db, "0010", TABLES)
+def inventory(db, args, source, *, cd=False):
+    report = scan_tables(db, "0011" if cd else "0010", TABLES)
     risks = report["risks"]
     del risks["unmapped_customers"], risks["unmapped_users"]
     checks = {
@@ -93,6 +93,25 @@ def inventory(db, args, source):
         LEFT JOIN customers c ON c.id=f.customer_id LEFT JOIN api_keys k ON k.id=f.key_id
         WHERE (f.customer_id IS NOT NULL AND c.id IS NULL)
            OR (f.key_id IS NOT NULL AND (k.id IS NULL OR k.customer_id<>f.customer_id))"""
+    if cd:
+        checks["unknown_owner"] = """SELECT count(*) FROM customers c JOIN tenants t
+            ON t.id=c.tenant_id WHERE NOT t.onboarded OR (t.self_operated AND NOT t.legacy_verified)
+            OR (NOT t.self_operated AND t.first_admin_id IS NULL)"""
+        for name in (
+            "usage_records",
+            "balance_holds",
+            "ledger_entries",
+            "topup_orders",
+            "customer_balances",
+        ):
+            checks["legacy_" + name] = f"""SELECT count(*) FROM {name} x
+                JOIN customers c ON x.customer_id=c.id JOIN tenants t ON c.tenant_id=t.id
+                WHERE NOT t.legacy_verified"""
+            if name == "customer_balances":
+                checks["legacy_" + name] += " AND (x.balance_micro<>0 OR x.reserved_micro<>0)"
+        checks["unknown_model"] = """SELECT count(*) FROM gateway_models m
+            JOIN model_channels c ON m.channel_id=c.id WHERE m.account<>c.account
+            OR c.account<>'default' OR c.id<>'moma' OR m.gate_group<>'deepseek-v4.1-flash'"""
     for label, sql in checks.items():
         risks[label] = db.scalar(text(sql))
     if db.dialect.name == "postgresql":
@@ -112,6 +131,23 @@ def inventory(db, args, source):
         }
     required = {(t, "mt_guard") for t in ("customers", "users", "tenants", "user_invitations")}
     required |= {(t, "mt_insert") for t in ("customers", "users", "user_invitations")}
+    if cd:
+        for name in (
+            "api_keys",
+            "customer_policies",
+            "customer_balances",
+            "balance_holds",
+            "usage_records",
+            "topup_orders",
+            "ledger_entries",
+        ):
+            for action in ("insert", "update"):
+                if action == "update" and name == "ledger_entries":
+                    continue
+                trigger = f"mtb_{action}"
+                if db.dialect.name == "postgresql":
+                    trigger += "_" + name
+                required.add((name, trigger))
     risks["missing_identity_guards"] = len(required - actual)
     digest = journal_digest(args.journal)
     pending, damaged = SettlementJournal(args.journal).load(inspect_only=True)
@@ -168,7 +204,7 @@ def migrate(db, args, approval):
         configure_logging=False, connection=db, verify_mt_b=lambda conn: conn is db
     )
     command.upgrade(config, "0011")
-    after = scan_tables(db, "0011", TABLES)
+    after = scan_tables(db, "0011", TABLES, original_b=True)
     for name in ("api_keys", "customer_policies"):
         after["tables"][name]["index_count"] -= 1
     if (

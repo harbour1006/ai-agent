@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ConfigProvider } from 'antd'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api, type User } from './api'
+import { api, ApiError, type User } from './api'
 import AccessPolicy from './AccessPolicy'
 import Console from './Console'
 
@@ -159,4 +159,33 @@ it('blocks policy changes conflicting with wildcard, outside models, limits and 
   await waitFor(() => expect(screen.getByText(/通配 1 · 超范围 1 · 单 Key 超限 1/)).toBeVisible())
   expect(screen.getByText('有效 Key 数量超限')).toBeVisible()
   expect(screen.getByText('预览变更').closest('button')).toBeDisabled()
+})
+
+it('explains missing fields and submits only after policy preview and confirmation', async () => {
+  request.mockImplementation(async (_,body) => body ? {revision:1} : policy)
+  show('/policy','super_admin')
+  fireEvent.click(await screen.findByText('编辑授权策略'))
+  await waitFor(() => expect(screen.getByText(/请先勾选至少一个授权模型、填写变更原因/)).toBeVisible())
+  fireEvent.click(screen.getByText('model-a'))
+  expect(screen.getByText('请先填写变更原因。')).toBeVisible()
+  fireEvent.change(screen.getByLabelText('变更原因'),{target:{value:'复核'}})
+  fireEvent.click(screen.getByText('预览变更'))
+  expect(request.mock.calls.filter(([,body])=>body)).toHaveLength(0)
+  fireEvent.click(screen.getByText('确认保存策略'))
+  expect(await screen.findByText('策略已保存')).toBeVisible()
+  expect(request.mock.calls.filter(([,body])=>body)).toHaveLength(1)
+})
+it('explains an unapproved exercise customer without suggesting a lost Key', async () => {
+  request.mockImplementation(async (_,body) => {
+    if (body) throw new ApiError(403,'forbidden')
+    return policy
+  })
+  show('/policy','super_admin')
+  fireEvent.click(await screen.findByText('编辑授权策略'))
+  fireEvent.click(screen.getByText('model-a'))
+  fireEvent.change(screen.getByLabelText('变更原因'),{target:{value:'复核'}})
+  fireEvent.click(screen.getByText('预览变更'))
+  fireEvent.click(screen.getByText('确认保存策略'))
+  await waitFor(() => expect(screen.getByText(/无权保存该企业的策略/)).toBeVisible())
+  expect(screen.queryByText(/明文无法找回/)).toBeNull()
 })

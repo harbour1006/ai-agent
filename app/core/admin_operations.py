@@ -48,7 +48,15 @@ class AdminOperations:
                     409, "提交标识已用于其他参数", "invalid_request_error", "idempotency_conflict"
                 )
             target = existing.resource_id
-            if action in ("customer.create", "policy.save"):
+            if action == "directory.change" and self.actor.directory_open:
+                from app.db.models import TenantModel
+
+                query = select(TenantModel.id).where(
+                    TenantModel.id == target,
+                    TenantModel.tenant_id == self.actor.tenant_id,
+                    TenantModel.normalized == payload.get("id", "").lower(),
+                )
+            elif action in ("customer.create", "policy.save"):
                 query = select(Customer.id).where(
                     Customer.id == target, Customer.tenant_id == self.actor.tenant_id
                 )

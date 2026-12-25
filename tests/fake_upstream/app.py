@@ -155,6 +155,19 @@ def create_fake_upstream(state: FakeUpstreamState) -> FastAPI:
             else:
                 await asyncio.to_thread(state.hold.acquire, True, 20)
                 return nonstream()
+        if scenario == "cache_e2":
+            # UPSTREAM_NOTES E1/E2: 1830 inputs including 1792 cache hits.
+            result = fx.nonstream_body()
+            result["usage"].update(
+                prompt_tokens=1830,
+                completion_tokens=30,
+                total_tokens=1860,
+                prompt_cache_hit_tokens=1792,
+                prompt_cache_miss_tokens=38,
+                prompt_tokens_details={"cached_tokens": 1792},
+                completion_tokens_details={"reasoning_tokens": 0},
+            )
+            return json_response(json.dumps(result).encode())
         if scenario == "ok":
             if json.loads(body).get("stream") is True:
                 return sse(tracked(from_list(fx.stream_bytes(fx.stream_chunks()))))

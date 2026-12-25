@@ -51,6 +51,8 @@ class Principal:
     rpm_limit: int
     concurrency_limit: int
 
+    tenant_id: uuid.UUID | None = None
+    authorization_epoch: tuple[int, ...] = ()
     customer_models: tuple[str, ...] | None = None
     customer_rpm: int | None = None
     customer_concurrency: int | None = None
@@ -153,6 +155,10 @@ class Management:
         if tenant and self.owner == await tenancy.verified(self.session):
             return None
         models = await tenancy.rehearsal(self.session, tenant) if tenant else None
+        if models is not None and self.session.info.get("exercise"):
+            from app.core.directory import routes
+
+            return {r.id.lower() for r in await routes(self.session, self.owner, management=True)}
         if models is None:
             raise NotFoundError("business scope denied")
         return {m.lower() for m in models}
@@ -226,6 +232,10 @@ class Management:
         customer = await self.customer(customer_id)
         if customer.status == status:
             return
+        if self.owner != tenancy.binding():
+            from app.core.directory import advance
+
+            await advance(self.session, customer_id)
         customer.status = status
         if not enabled:
             members = select(User.id).where(
@@ -273,6 +283,15 @@ class Management:
                 allowed_models, rpm_limit, concurrency_limit
             ):
                 raise ManagementConflict("customer_policy_conflict")
+        testing = self.session.info.get("exercise")
+        exercise = testing and self.owner in testing.owners
+        if exercise:
+            from app.core.directory import confirmed
+
+            if not testing.permits(self.owner, customer_id) or not await confirmed(
+                self.session, self.owner, policy
+            ):
+                raise ManagementConflict("customer_policy_conflict")
         new = generate_key()
         key = ApiKey(
             tenant_id=self.owner,
@@ -297,6 +316,12 @@ class Management:
         }
         if self.web:
             details["allowed_models"] = allowed_models
+        if exercise:
+            from app.db.models import ExerciseKey
+
+            self.session.add(
+                ExerciseKey(key_id=key.id, tenant_id=self.owner, customer_id=customer_id)
+            )
         self._audit("key.issue", "key", key.id, details)
         return key, new.plaintext
 
@@ -339,6 +364,10 @@ class Management:
             concurrency_limit or key.concurrency_limit,
         ):
             raise ManagementConflict("customer_policy_conflict")
+        if self.owner != tenancy.binding():
+            from app.core.directory import advance
+
+            await advance(self.session, key.customer_id)
         before = key_settings(key)
         changes = {}
         if rpm_limit is not None:

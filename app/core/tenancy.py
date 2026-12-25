@@ -6,11 +6,11 @@ import re
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.keys import KEY_PREFIX
-from app.db.models import Tenant, User
+from app.db.models import Tenant, TestGrant, User
 
 STAFF = ("super_admin", "operator", "finance")
 
@@ -71,6 +71,27 @@ async def rehearsal(db: AsyncSession, tenant: Tenant) -> tuple[str, ...] | None:
         or not tenant.first_admin_id
     ):
         return None
+    if not await db.scalar(
+        select(User.id).where(
+            User.id == tenant.first_admin_id,
+            User.tenant_id == tenant.id,
+            User.role == "super_admin",
+        )
+    ):
+        return None
+    exercise = db.info.get("exercise")
+    if exercise:
+        return () if tenant.id in exercise.owners else None
+    # A separate B-only CLI/process must not mutate already confirmed D grants.
+    if not os.environ.get("MT_B_TENANTS"):
+        return None
+    revision = await db.scalar(text("SELECT version_num FROM alembic_version"))
+    if revision not in ("0011", "0013"):
+        return None
+    if revision == "0013" and await db.scalar(
+        select(TestGrant.customer_id).where(TestGrant.tenant_id == tenant.id).limit(1)
+    ):
+        return None
     try:
         data = json.loads(os.environ.get("MT_B_TENANTS", "{}"), object_pairs_hook=_unique)
         models = data[str(tenant.id)]
@@ -86,14 +107,6 @@ async def rehearsal(db: AsyncSession, tenant: Tenant) -> tuple[str, ...] | None:
         ):
             return None
     except (ValueError, KeyError, TypeError, RecursionError):
-        return None
-    if not await db.scalar(
-        select(User.id).where(
-            User.id == tenant.first_admin_id,
-            User.tenant_id == tenant.id,
-            User.role == "super_admin",
-        )
-    ):
         return None
     return tuple(models)
 
@@ -122,6 +135,13 @@ async def grant_ids(actor, request, db=None):
         from app.core.catalog import routes
 
         return [m.id for m in await routes(request, db)]
+    if actor.directory_open:
+        from app.core.directory import routes
+
+        if db is None:
+            async with request.app.state.sessions() as session:
+                return await grant_ids(actor, request, session)
+        return [m.id for m in await routes(db, actor.tenant_id, management=True)]
     return list(actor.rehearsal_models or ())
 
 

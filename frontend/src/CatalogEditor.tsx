@@ -28,8 +28,8 @@ export function checkPrices(sale: Prices, cost: Prices) {
   if (a.some((p,i) => p < b[i])) return '售价不能低于对应成本。'
 }
 
-type Props = { data: Directory; change: Change; endpoint: string; close: () => void; done: (message: string) => void }
-export function CatalogEditor({ data, change, endpoint, close, done }: Props) {
+type Props = { exercise?: boolean; data: Directory; change: Change; endpoint: string; close: () => void; done: (message: string) => void }
+export function CatalogEditor({ exercise, data, change, endpoint, close, done }: Props) {
   const { channel } = data
   const { action, model } = change
   const creating = action === 'create'
@@ -98,7 +98,7 @@ export function CatalogEditor({ data, change, endpoint, close, done }: Props) {
           {key ? '确认提交' : '预览变更'}</Button>}
     </div>}>
     <div className={s.editor}>
-      <p>{channel.name} · 修订 {data.revision}{isModel && ` · ${id || '新模型'} → ${channel.upstream_model ?? '—'}`}</p>
+      <p>{channel.name} · 修订 {data.revision}{isModel && ` · ${id || '新模型'}`}{isModel && !exercise && ` → ${channel.upstream_model ?? '—'}`}</p>
       {!key && <>
         {creating && <label>对外 ID（创建后不可修改或复用）<Input value={publicId} maxLength={200} onChange={e => setId(e.target.value)} /></label>}
         {editing && <><label>展示名称<Input value={display} maxLength={200} onChange={e => setName(e.target.value)} /></label>
@@ -110,9 +110,9 @@ export function CatalogEditor({ data, change, endpoint, close, done }: Props) {
               onChange={e => { const next: Prices = [...rates[kind]]; next[i] = e.target.value; setRates({...rates, [kind]:next}) }} /></label>)}</div>)}</>}
       </>}
       {creating && <p>新建后默认下架；使用本渠道的共享并发。</p>}
-      {toggle && <p>{isModel ? (action === 'publish' ? '已下架 → 已上架' : '已上架 → 已下架') : (action === 'enable' ? '已停用 → 已启用' : '已启用 → 已停用')} · 显式授权 {impact.explicit_keys ?? '未知'} 个 Key，通配授权 {impact.wildcard_keys ?? '未知'} 个 Key。</p>}
+      {toggle && <p>{isModel ? (action === 'publish' ? '已下架 → 已上架' : '已上架 → 已下架') : (action === 'enable' ? '已停用 → 已启用' : '已启用 → 已停用')} · 显式授权 {impact.explicit_keys ?? '未知'} 个 Key{!exercise && `，通配授权 ${impact.wildcard_keys ?? '未知'} 个 Key`}。</p>}
       {!isModel && <p>关联模型：{data.models.map(m => m.id).join('、') || '无'}。不改变各模型上下架状态。</p>}
-      {action === 'publish' && <p>上架后恢复原授权，通配 Key 自动涵盖该模型。</p>}
+      {action === 'publish' && <p>{exercise ? '上架不会新增授权，旧演练 Key 不会转为测试 Key。' : '上架后恢复原授权，通配 Key 自动涵盖该模型。'}</p>}
       {['unpublish','disable'].includes(action) && <p>立即停止新调用，排队请求不再转发并解冻；已转发请求不中断，保留授权。</p>}
       {action === 'capacity' && <p>共享并发：{channel.capacity} → {slots}。立即生效，不撤销在途槽位。</p>}
       {restore && <p>复制{kinds[restore.kind]} v{restore.version} 生成新版本，不改写历史。</p>}

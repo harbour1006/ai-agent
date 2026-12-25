@@ -166,8 +166,16 @@ async def api_keys(request: Request, actor: Manager, params: Annotated[KeyFilter
             ApiKey,
             **params.model_dump(exclude={"customer_id"}),
         )
+        if actor.directory_open:
+            from app.core.directory import purpose
+
+            marked = await purpose(db, actor.tenant_id, [r[0].id for r in rows])
         return {
-            "items": [key_item(*row) for row in rows],
+            "items": [
+                key_item(*row)
+                | ({"exercise_callable": row[0].id in marked} if actor.directory_open else {})
+                for row in rows
+            ],
             "total": total,
             "page": params.page,
             "page_size": params.page_size,

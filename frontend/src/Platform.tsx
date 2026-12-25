@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Form, Input, Modal, Pagination, Select, Space, Spin, Tag } from 'antd'
+import { Alert, Button, Checkbox, Drawer, Form, Input, Modal, Pagination, Select, Space, Spin, Tag } from 'antd'
+import Procurement from './Procurement'
 import { PlusOutlined } from '@ant-design/icons'
 import { api, ApiError } from './api'
 import styles from './Platform.module.css'
@@ -75,7 +76,8 @@ function Operation({ command: { action, tenant }, close }: { command: Command; c
   </Modal>
 }
 
-export default function Platform() {
+export default function Platform({showPermits = false}: {showPermits?: boolean}) {
+  const [target, setTarget] = useState<Tenant>()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [page,setPage] = useState(1)
@@ -89,7 +91,9 @@ export default function Platform() {
       {totals.data && <p>共 {totals.data.total} 个租户 · 已启用 {totals.data.active} · 已停用 {totals.data.disabled}</p>}</div>
       <Button type="primary" icon={<PlusOutlined />} onClick={()=>setCommand({action:'create'})}>新建租户</Button>
     </div>
-    <Alert type="info" showIcon message="启用仅允许登录和人员管理。企业与 Key 管理需另行授权，演练不开放模型调用与资金业务。" />
+    <Alert type="info" showIcon message={showPermits
+      ? '启用租户不会自动开放调用。仅获准企业的新签测试 Key 可调用本机假上游，不开放真实采购或资金业务。'
+      : '启用仅允许登录和人员管理。企业与 Key 管理需另行授权，演练不开放模型调用与资金业务。'} />
     <div className={styles.filters}>
       <Input.Search placeholder="搜索租户代码或名称" allowClear onSearch={s=>{setSearch(s.trim());setPage(1)}} />
       <Select aria-label="租户状态" value={status} onChange={s=>{setStatus(s);setPage(1)}} options={[{value:'',label:'全部状态'},{value:'active',label:'已启用'},{value:'disabled',label:'已停用'}]} />
@@ -104,11 +108,16 @@ export default function Platform() {
         return <article key={t.id} className={styles.line}>
           <div><h2>{t.name} {t.self_operated && <Tag>自营</Tag>}</h2><p>{t.code} · 修订 {t.revision}</p><p>租户 ID：{t.id}</p></div>
           <div><Tag color={enabled?'success':undefined}>{enabled?'已启用':'已停用'}</Tag> 首管{phases[t.first_admin]}</div>
-          <div>{button('edit')}{enabled && t.first_admin!=='active' && button(t.first_admin==='none'?'invite':'resend')}{button(enabled?'disable':'enable')}</div>
+          <div>{button('edit')}{enabled && t.first_admin!=='active' && button(t.first_admin==='none'?'invite':'resend')}
+            {showPermits && <Button type="link" onClick={()=>setTarget(t)}>采购许可</Button>}
+            {button(enabled?'disable':'enable')}</div>
         </article>
       })}
       <Pagination current={page} total={list.data.total} onChange={setPage} showSizeChanger={false} hideOnSinglePage />
     </div>}
     {command && <Operation command={command} close={()=>setCommand(undefined)} />}
+    {showPermits && target && <Drawer open title="采购许可" width={460} onClose={()=>setTarget(undefined)}>
+      <Procurement key={target.id} target={target} />
+    </Drawer>}
   </section>
 }

@@ -101,7 +101,7 @@ function Directory({ user }: { user: User }) {
   }
   return <section className={layout.page}>
     <div className={layout.heading}>
-      <div><h1>客户管理</h1><p>{business ? '按客户主体查看当前余额、服务状态与用量。' : '仅显示本租户的客户。演练期间不开放资金、用量和模型调用。'}</p></div>
+      <div><h1>客户管理</h1><p>{business ? '按客户主体查看当前余额、服务状态与用量。' : user.directory_open ? '仅获准企业可使用本机假上游。测试账户与经营资金隔离。' : '仅显示本租户的客户。演练期间不开放资金、用量和模型调用。'}</p></div>
       {writable(user) && <Button type="primary" icon={<PlusOutlined />} onClick={() => update('create', '1')}>新建客户</Button>}
     </div>
     <div className={layout.panel}>
@@ -212,14 +212,14 @@ function Detail({ user, id }: { user: User; id: string }) {
           <div className={s.identity}><div className={s.title}><h1>{row.name}</h1><Status status={row.status} /></div>
             <Identifier id={row.id} /><p>创建于 {time(row.created_at)}（北京时间）</p></div>
           {business && <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>}
-          {writable(user) && <Service key={row.status} customer={row} business={business} />}
+          {writable(user) && <Service key={row.status} customer={row} business={business || !!user.directory_open} />}
         </div>
         {business && <dl className={s.balances}>
           <div><dt>当前余额（元）</dt><dd>{row.balance}</dd></div>
           <div><dt>冻结（元）</dt><dd>{row.reserved}</dd></div>
           <div><dt>可用余额（元）</dt><dd>{row.available}</dd></div>
         </dl>}
-        {!business && <p>资金、用量与模型调用暂未开放。</p>}
+        {!business && <p>{user.directory_open ? '仅限本机测试。正式经营资金、用量与订单未开放。' : '资金、用量与模型调用暂未开放。'}</p>}
       </section>
       {writable(user) && <AccessPolicy user={user} customer={row} />}
       {business && <section className={`${layout.panel} ${s.card}`}>

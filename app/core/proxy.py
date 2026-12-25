@@ -16,7 +16,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import anyio
 import httpx
@@ -25,7 +25,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.config import ModelConfig, Settings
-from app.core import catalog, metering
+from app.core import catalog, directory, metering
 from app.core.alerts import ALERT_TAGS, Alerter
 from app.core.auth import Authenticator, invalid_api_key
 from app.core.billing import Settler, hold_amount_micro, prepare_request
@@ -76,6 +76,7 @@ class ProxyContext:
     key_limiter: KeyConcurrencyLimiter
     alerter: Alerter
     settler: Settler
+    exercise: object | None = None
 
 
 def _ms_since(start: float) -> int:
@@ -130,7 +131,13 @@ async def handle_chat_completions(request: Request, ctx: ProxyContext) -> Respon
     log = AccessLog(request_id=request.state.request_id)
     try:
         try:
-            principal = await ctx.authenticator.authenticate(request.headers)
+            principal = await directory.authenticate(request, ctx)
+            if principal.tenant_id:
+                ctx = replace(
+                    ctx,
+                    settler=ctx.exercise.settler,
+                    alerter=ctx.alerter.scoped(principal.tenant_id),
+                )
         except GatewayError as exc:
             return _reject(log, start, exc)
         log.customer_id = str(principal.customer_id)
@@ -181,7 +188,9 @@ async def _handle(
 
     if ctx.settings.model_config_source == "database":
         try:
-            route = ModelRouter(await catalog.routes(request, include_disabled=True)).resolve(model)
+            route = ModelRouter(
+                await directory.scoped_routes(request, principal, include_disabled=True)
+            ).resolve(model)
         except GatewayError as exc:
             return _reject(log, start, exc)
         if route and not route.enabled:
@@ -202,7 +211,13 @@ async def _handle(
 
     # Body reads and catalogue access may have waited across revocation or publication.
     try:
-        current = await ctx.authenticator.lookup(principal.key_hash)
+        if principal.tenant_id:
+            async with ctx.exercise.primary() as db:
+                current = await directory.lookup(db, principal.key_hash)
+                if current != principal:
+                    return _reject(log, start, invalid_api_key())
+        else:
+            current = await ctx.authenticator.lookup(principal.key_hash)
     except GatewayError as exc:
         return _reject(log, start, exc)
     if current is None:
@@ -254,7 +269,10 @@ async def _handle(
     admission = Admission(ctx.key_limiter, principal.key_id, shared)
     log.hold_micro = hold_micro
     try:
-        held = await ctx.settler.hold(log.request_id, principal.customer_id, hold_micro)
+        details = (
+            {"snapshot": directory.hold_snapshot(principal, route)} if principal.tenant_id else {}
+        )
+        held = await ctx.settler.hold(log.request_id, principal.customer_id, hold_micro, **details)
     except BaseException:
         admission.release()
         raise
@@ -307,7 +325,13 @@ async def _admit_and_forward(
     settings = ctx.settings
     capacity = route.max_concurrency or settings.gate_default_concurrency
     if isinstance(route, catalog.Snapshot):
-        ctx.gate.configure(route.gate_key, capacity, route.billing_metadata["config_revision"])
+        ctx.gate.configure(
+            route.gate_key,
+            capacity,
+            route.physical_revision
+            if principal.tenant_id
+            else route.billing_metadata["config_revision"],
+        )
     queue_start = time.monotonic()
 
     async def acquire() -> GateSlot:
@@ -333,7 +357,7 @@ async def _admit_and_forward(
         return _client_disconnected(log, start)
     log.gate_outcome = "queued" if slot.waited else "passed"
     # The key may have been revoked while we were queued: check again before forwarding.
-    if slot.waited:
+    if slot.waited and not principal.tenant_id:
         try:
             refreshed = await ctx.authenticator.lookup(principal.key_hash)
         except GatewayError as exc:
@@ -346,11 +370,17 @@ async def _admit_and_forward(
             meter.outcome = metering.ROUTE_CHANGED
             return _reject(log, start, model_not_allowed(route.id))
 
-    if isinstance(route, catalog.Snapshot):
+    if principal.tenant_id:
         try:
-            current = ModelRouter(await catalog.routes(request, include_disabled=True)).resolve(
-                route.id
-            )
+            credential = await directory.final_credential(ctx.exercise, principal, route)
+        except GatewayError as exc:
+            meter.outcome = metering.ROUTE_CHANGED
+            return _reject(log, start, exc)
+    elif isinstance(route, catalog.Snapshot):
+        try:
+            current = ModelRouter(
+                await directory.scoped_routes(request, principal, include_disabled=True)
+            ).resolve(route.id)
         except GatewayError as exc:
             meter.outcome = metering.ROUTE_CHANGED
             return _reject(log, start, exc)
@@ -368,7 +398,8 @@ async def _admit_and_forward(
             )
             return _reject(log, start, error)
     headers = build_upstream_headers(
-        settings.upstream_keys()[route.upstream_account], request.headers
+        credential if principal.tenant_id else settings.upstream_keys()[route.upstream_account],
+        request.headers,
     )
     meter.forwarded = True
     if stream:

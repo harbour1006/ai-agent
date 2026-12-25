@@ -11,9 +11,10 @@ from app.api.admin import Manager, forbidden, missing, no_store, write
 from app.api.admin.writes import Empty, Limit, NewCustomer, _token
 from app.core.admin_operations import AdminOperations
 from app.core.audit import record_audit
+from app.core.directory import confirmed
 from app.core.errors import GatewayError
 from app.core.tenancy import grant_ids
-from app.db.models import KEY_ACTIVE, ApiKey, Customer, CustomerPolicy
+from app.db.models import KEY_ACTIVE, ApiKey, Customer, CustomerPolicy, TestGrant
 from app.db.repo import key_settings
 
 
@@ -108,6 +109,11 @@ async def read_policy(request: Request, actor: Manager, customer_id: UUID):
         )
         keys = await active_keys(db, customer_id, actor.tenant_id)
         return dict(
+            **(
+                {"confirmed": await confirmed(db, actor.tenant_id, policy)}
+                if actor.directory_open
+                else {}
+            ),
             configured=policy is not None,
             **settings(policy),
             active_keys=len(keys),
@@ -175,6 +181,20 @@ async def update_policy(request: Request, customer_id: UUID, body: PolicyChange)
             raise conflict("有效 Key 数量、模型或限额与新策略冲突，请先调整已有 Key")
         record.resource_id = customer_id
         db.add_all([policy, record])
+        if actor.directory_open:
+            if not db.info["exercise"].permits(actor.tenant_id, customer_id):
+                raise forbidden()
+            await db.flush()
+            grant = await db.get(TestGrant, customer_id)
+            if grant:
+                grant.revision = policy.revision
+                grant.epoch += 1
+            else:
+                db.add(
+                    TestGrant(
+                        tenant_id=actor.tenant_id, customer_id=customer_id, revision=policy.revision
+                    )
+                )
         record_audit(
             db,
             str(actor.id),

@@ -87,7 +87,7 @@ function Guide() {
   }}</Read>
 }
 
-const pages: Record<string,string> = {'/console':'客户工作区', '/console/models':'模型与售价', '/console/api-keys':'API Key 管理', '/console/usage':'用量与消费', '/console/funds':'资金流水', '/console/orders':'订单与充值', '/console/guide':'接入指引'}
+const pages: Record<string,string> = {'/console':'客户工作区', '/console/exercise-account':'测试账户', '/console/models':'模型与售价', '/console/api-keys':'API Key 管理', '/console/usage':'用量与消费', '/console/funds':'资金流水', '/console/orders':'订单与充值', '/console/guide':'接入指引'}
 function Content({user}: {user: User}) {
   const {pathname} = useLocation()
   const client = useQueryClient()
@@ -100,21 +100,56 @@ function Content({user}: {user: User}) {
         : pathname === '/console/orders' ? <Orders data={data} /> : pathname === '/console/api-keys' ? <ConsoleKeys data={data} /> : <Home data={data} />}</Read>}
   </div>
 }
+type Exercise = {
+  balance: string; reserved: string; available: string
+  items: {request_id: string; model: string; charged_micro: number; outcome: string}[]
+}
+
+function ExerciseAccount() {
+  const query = useRead<Exercise>('exercise-account')
+  return <Read query={query}>{account => <>
+    <section className={s.card}>
+      <h2>本企业测试余额</h2>
+      <p>仅核验假上游计价，不能充值、提现或抵扣实际消费。</p>
+      <div className={s.row}>
+        <span>测试余额：{account.balance} 元</span>
+        <span>测试冻结：{account.reserved} 元</span>
+        <span>测试可用：{account.available} 元</span>
+      </div>
+    </section>
+    <section className={s.card}>
+      <h2>测试请求</h2>
+      {account.items.length ? account.items.map(item => <article key={item.request_id} className={s.record}>
+        <div className={s.row}><strong>{item.model}</strong><span>实扣 {item.charged_micro} 微元</span></div>
+        <small>请求 ID：{item.request_id}</small><p>结果：{item.outcome}</p>
+      </article>) : <Empty description="暂无测试请求" image={Empty.PRESENTED_IMAGE_SIMPLE} />}
+    </section>
+  </>}</Read>
+}
+
 function Enterprise({user}: {user: User}) {
   const {pathname} = useLocation()
   const client = useQueryClient()
-  const query = useRead<KeySummary & {allowed_models: string[]}>('key-summary')
+  const directory = user.directory_open === true
+  const query = useRead<KeySummary & {allowed_models: string[]; confirmed?: boolean}>('key-summary',
+    pathname === '/console' || pathname === '/console/api-keys')
   return <div className={s.stack}>
     <div className={s.row}><div><h1>{pages[pathname]}</h1><p>{user.customer_name || user.customer_id}</p></div>
       <Button icon={<ReloadOutlined />} onClick={() => void client.invalidateQueries({queryKey: ['console']})}>刷新</Button></div>
-    <Alert type="info" showIcon message="演练 Key 仅验证授权，暂不可调用。资金、订单和用量尚未开放。" />
-    <Read query={query}>{data => pathname === '/console/api-keys'
-      ? <ConsoleKeys data={data} grants={data.allowed_models ?? []} />
-      : <section className={s.card}><h2>企业授权</h2>
-        <p>企业 ID：{user.customer_id}</p>
-        <p>同企业账号共享 Key 和限额。当前有效 Key {data.active_keys} 把，自助管理已{data.self_service ? '开启' : '关闭'}。</p>
-        <Link to="/console/api-keys">查看企业 Key</Link></section>}
-    </Read>
+    <Alert type="info" showIcon message={directory ? '仅限本机假上游演练。旧演练 Key 不可调用，正式资金和订单未开放。' : '演练 Key 仅验证授权，暂不可调用。资金、订单和用量尚未开放。'} />
+    {directory && pathname === '/console/exercise-account' ? <ExerciseAccount />
+      : directory && pathname === '/console/models' ? <Models />
+      : <Read query={query}>{data => pathname === '/console/api-keys'
+        ? <ConsoleKeys data={data} directory={directory} grants={data.allowed_models ?? []} />
+        : <section className={s.card}><h2>企业授权</h2>
+          <p>企业 ID：{user.customer_id}</p>
+          <p>同企业账号共享 Key 和限额。当前有效 Key {data.active_keys} 把，自助管理已{data.self_service ? '开启' : '关闭'}。</p>
+          {directory && <p>{data.confirmed ? '测试策略已复核' : '测试策略待复核，请联系租户管理员。'}</p>}
+          <div className={s.row}><Link to="/console/api-keys">查看企业 Key</Link>
+            {directory && <><Link to="/console/models">核对模型与售价</Link><Link to="/console/exercise-account">核对测试扣费</Link></>}
+          </div>
+        </section>}
+      </Read>}
   </div>
 }
 

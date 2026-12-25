@@ -81,6 +81,12 @@ async def active_user(
         return None, None
     if customer_id and customer.tenant_id != user.tenant_id:
         return None, None
+    exercise = db.info.get("exercise")
+    user.directory_open = bool(
+        exercise
+        and user.tenant_id in exercise.owners
+        and (not customer_id or exercise.permits(user.tenant_id, customer_id))
+    )
     user.business_open = business
     user.rehearsal_models = models
     user.enterprise_open = business or models is not None
@@ -144,12 +150,23 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
     )
     if session is None:
         raise unauthorized()
+    user.procurement_open = bool(
+        getattr(request.app.state, "procurement", None)
+        and user.role in ("super_admin", "platform_admin")
+    )
     # Non-legacy identities may only use exact identity or enterprise routes.
     route = request.scope.get("route")
     path = getattr(route, "path", request.url.path)
     if path.startswith(("/api/admin/", "/api/console/")) and "tenant_id" in request.query_params:
         raise GatewayError(400, "不接受身份覆盖参数", "invalid_request_error", "invalid_request")
-    if path.startswith("/api/console/") and not user.business_open and path not in CONSOLE:
+    if (
+        path.startswith("/api/console/")
+        and not user.business_open
+        and path not in CONSOLE
+        and not (
+            user.directory_open and path in ("/api/console/models", "/api/console/exercise-account")
+        )
+    ):
         raise GatewayError(403, "无权访问", "permission_error", "forbidden")
     if path.startswith("/api/admin/"):
         identity = path in {
@@ -163,6 +180,8 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
         }
         if user.role not in tenancy.STAFF or (
             not identity
+            and not (user.directory_open and path == "/api/admin/catalog")
+            and not (user.procurement_open and path == "/api/admin/procurement")
             and not user.business_open
             and not (user.enterprise_open and path in ENTERPRISE)
         ):

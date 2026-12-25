@@ -162,10 +162,12 @@ class Settler:
     def in_flight(self) -> frozenset[str]:
         return frozenset(self._in_flight)
 
-    async def hold(self, request_id: str, customer_id: uuid.UUID, amount_micro: int) -> HoldResult:
+    async def hold(
+        self, request_id: str, customer_id: uuid.UUID, amount_micro: int, **scope
+    ) -> HoldResult:
         self._in_flight.add(request_id)  # before the DB call: the sweeper must not race us
         try:
-            result = await self._repo.hold(request_id, customer_id, amount_micro)
+            result = await self._repo.hold(request_id, customer_id, amount_micro, **scope)
         except BaseException:
             self._in_flight.discard(request_id)
             raise

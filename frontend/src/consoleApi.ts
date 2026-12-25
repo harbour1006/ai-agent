@@ -4,6 +4,7 @@ import { api, ApiError, type User } from './api'
 
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number; completed?: number }
 export type Key = {
+  exercise_callable?: boolean
   id: string; name: string; masked_key: string; status: 'active' | 'revoked'; allowed_models: string[]
   rpm_limit: number; concurrency_limit: number; created_at: string; last_used_at: string | null; revoked_at: string | null
 }
@@ -55,6 +56,21 @@ export function useSubmit(prefix = 'console') {
     } catch (e) {
       if (controller.signal.aborted) return
       const status = e instanceof ApiError ? e.status : 0
+      if (path.endsWith('/access-policy') && e instanceof ApiError) {
+        if (e.code === 'customer_policy_conflict') {
+          const known = ['客户已停用', '不能授权未上架或未知模型', '有效 Key 数量、模型或限额与新策略冲突，请先调整已有 Key', '授权策略已变化，请刷新后重试']
+          setError(known.includes(e.message) ? e.message : '授权策略冲突，请关闭弹窗并刷新策略。')
+          return
+        }
+        if (e.code === 'forbidden') {
+          setError('无权保存该企业的策略。请核对租户管理员身份；本机核价仅开放给预置的甲方一企、甲方二企、乙方一企。')
+          return
+        }
+        if (e.code === 'csrf_failed') {
+          setError('安全校验失败，请确认使用启动时的 127.0.0.1 地址并重新登录。')
+          return
+        }
+      }
       setError(status === 409 ? '当前状态或额度已变更，请刷新后重新核对。' : status === 400 ? '请检查填写内容与授权范围。'
         : status === 403 || status === 404 ? '当前无权操作或记录不可用，请刷新。'
         : '提交结果待核实，请先刷新核对。' + (path === base + 'api-keys' ? '若未取得 Key 明文，请吊销后重建。' : ''))

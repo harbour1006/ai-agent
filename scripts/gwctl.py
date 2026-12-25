@@ -94,6 +94,17 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             stage.add_argument("--dry-run", action="store_true", required=True)
 
+    for name in ("mt-c-register", "mt-cd-apply", "mt-cd-preflight"):
+        stage = groups.add_parser(name)
+        if name != "mt-c-register":
+            stage.add_argument("--journal", type=Path, required=True)
+        if name != "mt-cd-preflight":
+            stage.add_argument("--manifest", type=Path, required=True)
+            stage.add_argument("--approved-digest", required=True)
+            stage.add_argument("--operator", type=_operator, required=True)
+            stage.add_argument("--apply", action="store_true", required=True)
+        else:
+            stage.add_argument("--dry-run", action="store_true", required=True)
     mapping = groups.add_parser("mt-apply")
     mapping.add_argument("--environment", choices=("test", "rehearsal"), required=True)
     mapping.add_argument("--journal", type=Path, required=True)
@@ -427,6 +438,10 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
 
 async def main_async(argv: list[str] | None = None, database_url: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.group in ("mt-c-register", "mt-cd-apply", "mt-cd-preflight"):
+        from scripts.mt_cd import execute
+
+        return await execute(args, database_url)
     if args.group in ("mt-b-apply", "mt-b-preflight"):
         from scripts.mt_enterprise import execute
 
@@ -445,6 +460,9 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     if args.group in ("topup", "payments"):
         return await run_payments(args, database_url)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
+    if args.group == "models" and not args.target_tenant:
+        print("请显式指定已核验自营范围", file=sys.stderr)
+        return 1
     owner = None
     rehearsal = False
     if args.group != "user":

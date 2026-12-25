@@ -1,6 +1,6 @@
 # MT-B｜企业、Key 与经营数据归属隔离
 
-> **第一批六项建议、计划及验收范围已确认，含第 4 项演练集合；已授权开发，待负责人验收。见 D-071、[入口与迁移](docs/MT_B_ENTRIES.md)。** 2026-12-25。MT-A 已由负责人验收，提交 `e8c022f`，起点 `0010`，本批 `0011`，不代表任何运行库版本。开发授权不含真实迁移和第二批。开工按 [AGENTS](AGENTS.md) 及[交接页](docs/PROJECT_STATUS.md) 阅读 [PRD](PRD.md)、[上游事实](docs/UPSTREAM_NOTES.md)、[MT-0](MT-0-TASKS.md)、[总体设计](docs/MULTI_TENANT_DESIGN.md)、[迁移规范](docs/MULTI_TENANT_MIGRATION.md)、[MT-A 入口盘点](docs/MT_A_ENTRIES.md) 和本文。按需核对 D-052～056、D-063～070。
+> **第一批六项建议、计划及验收范围已确认，含第 4 项演练集合；已由负责人验收，提交 `bf834c1`。见 D-071～072、[入口与迁移](docs/MT_B_ENTRIES.md)。** 2026-12-25。MT-A 已由负责人验收，提交 `e8c022f`，起点 `0010`，本批 `0011`，不代表任何运行库版本。开发授权不含真实迁移和第二批。开工按 [AGENTS](AGENTS.md) 及[交接页](docs/PROJECT_STATUS.md) 阅读 [PRD](PRD.md)、[上游事实](docs/UPSTREAM_NOTES.md)、[MT-0](MT-0-TASKS.md)、[总体设计](docs/MULTI_TENANT_DESIGN.md)、[迁移规范](docs/MULTI_TENANT_MIGRATION.md)、[MT-A 入口盘点](docs/MT_A_ENTRIES.md) 和本文。按需核对 D-052～056、D-063～070。
 
 ## 1. 目标与批次边界
 
@@ -72,7 +72,7 @@ MT-A 解决了“谁已登录、属于哪个租户”。MT-B 要证明“这个�
 
 建议优先复用现有 `/api/admin/customers`、`/api/admin/users`、`/api/admin/invitations`、`/api/admin/api-keys`、企业 `access-policy` 和 `/api/console/api-keys`。不得新增可由浏览器传租户 ID 的全局经营查询接口。详情页、审批提示、冲突后刷新和按钮权限须与后端一致。
 
-## 4. 验收与交付（工程结果见[本轮记录](docs/PROJECT_STATUS.md)，待负责人手验）
+## 4. 验收与交付（工程结果见[本轮记录](docs/PROJECT_STATUS.md)，负责人已验收）
 
 ### 4.1 负责人手动路径
 

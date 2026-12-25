@@ -1,10 +1,87 @@
-# 河北OPC Token平台（MT-B：企业与 Key 隔离演练）
+# 河北OPC Token平台（MT-C + MT-D：隔离采购与同名异价演练）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **仅本机隔离验收，不得公网部署。** MT-A 是身份隔离，不是多租户经营上线。下列旧阶段命令为历史参考，不能照搬到 `0010` 或业务库。旧全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换。见[入口盘点、映射与恢复](docs/MT_A_ENTRIES.md)、[交接索引](docs/PROJECT_STATUS.md)、[MT-A 任务](MT-A-TASKS.md)。
 
-MT-A 已验收（`e8c022f`，仓库迁移 `0010`）。后续按 D-070 分三批：**[MT-B](MT-B-TASKS.md) → MT-C+MT-D → MT-E+MT-F**。MT-B 已授权，目标版本 `0011` 待负责人验收。下面先沿用 MT-A 双凭证开通流程，再显式加载演练授权。**模型 ID 不是订购、价格或路由；A/B 的 Key 不可调用。** 参见[入口、23 表、迁移审批和 RLS 评估](docs/MT_B_ENTRIES.md)。
+MT-A 已验收（`e8c022f`，仓库迁移 `0010`）。后续按 D-070 分三批：**[MT-B](MT-B-TASKS.md) → MT-C+MT-D → MT-E+MT-F**。MT-B 已验收（`bf834c1`，`0011`）。[第二批任务](MT-CD-TASKS.md) 已授权，迁移 `0012` / `0013`，待负责人验收。普通启动和 B 模式不开放 A/B 调用；下方 CD 专用程序只接本机假上游。 参见[入口、23 表、迁移审批和 RLS 评估](docs/MT_B_ENTRIES.md)。
+
+## MT-C + MT-D 手动验收（WSL / Bash）
+
+本批只验**本机模拟采购、同名异价和测试账户扣费**。不使用真实上游、支付或业务库。与下方 B 的 `seed`、`manual` 是不同启动模式。验收时不要运行常规网关、旧导入脚本或自行解除 `0011` 的资金保护。临时库、测试 Key、假凭据只限本次运行，关闭后端后重建。
+
+### 1. 启动
+
+根目录先确保 Python 3.12、uv、Node 和 pnpm 10.15.1 可用。首次安装 `uv sync --frozen` 和 `(cd frontend && npx --yes pnpm@10.15.1 install --frozen-lockfile)`。确认 18088、15173 未被占用；若有占用，不接管其他服务，在下方改为 `PORTAL_ALT_PORTS=1` 并把 18088/15173 分别替换为 18089/15174。
+
+终端一，仓库根目录，设置仅供本次四个演示账号共用的 12～128 位临时口令。演示驱动启动本机假服务，自动生成凭据，无需提供任何厂商 Key。初始化旧演示数据需要一次性模拟密钥，CD 服务运行时不挂载支付路由。
+
+```bash
+(
+  set -eu
+  unset TEST_DATABASE_URL MT_REPLICA_URL MT_ISOLATED_TENANT_ID MT_B_TENANTS MT_C_EXERCISE MT_C_INFERENCE
+  export PORTAL_EXERCISE=cd PORTAL_ALT_PORTS=0 PORTAL_TEST_DIR="$(mktemp -d)"
+  export DATABASE_URL='sqlite+aiosqlite:///:memory:' ALERT_WEBHOOK_URL='' RUN_LIVE_TESTS=0
+  export UPSTREAM_API_KEY='' UPSTREAM_API_KEYS='{}' MOCK_PAYMENT_ENABLED=false
+  export E2E_MOCK_SECRET="$(uv run --offline python -c 'import secrets; print(secrets.token_hex(32))')"
+  read -rsp '本次临时登录密码：' E2E_PASS; printf '\n'; export E2E_PASS
+  uv run --offline python -m tests.portal_server
+  rmdir "$PORTAL_TEST_DIR" 2>/dev/null || true
+)
+```
+
+终端二，仓库根目录：
+
+```bash
+cd frontend
+API_ORIGIN=http://127.0.0.1:18088 npx --offline pnpm@10.15.1 exec vite --host 127.0.0.1 --port 15173 --strictPort
+```
+
+打开 `http://127.0.0.1:15173/login`。不同身份用不同浏览器配置文件，不要把同一浏览器的普通标签页当作独立会话。先记下 `admin` 自营的客户、余额、模型及价格。`platform` 只看平台许可与管理对象，不能查看租户客户和价格；`exercise-a`、`exercise-b` 分别管理甲方一企、甲方二企和乙方一企。**只有这三家预置企业**有本机测试账户，期初各 10 元；新建企业不自动获得测试余额或调用许可。
+
+### 2. 两个租户分别配置
+
+1. 分别登录 `exercise-a`、`exercise-b`。进入「采购管理」，确认两边可同名 `local`，但各自尚未绑定。依次「绑定账号」选版本 1 →「登记订购」→「启用渠道」。每次填变更原因、勾选核对并确认。未绑定不能启用，启用后显示已就绪；这里不会向厂商下单。平台查看「采购许可」不应看到凭据、成本或企业数据。
+2. 各自在「模型管理」新建模型。两边对外 ID **均为 `shared-flash`**，名称可自定，默认输出上限 `2048`。按下表填价，填写原因、预览、提交，再点击「上架」并确认。在「价格管理」核对各自的版本。单价单位元/百万 token。
+
+| 租户 | 售价：输入 / 缓存 / 输出 | 成本：输入 / 缓存 / 输出 |
+|---|---|---|
+| 甲 | 3.00 / 0.06 / 12.00 | 2.00 / 0.04 / 8.00 |
+| 乙 | 4.00 / 0.08 / 16.00 | 2.00 / 0.04 / 8.00 |
+
+3. 在「客户管理」分别打开甲方一企、乙方一企，点「编辑授权策略」，允许自助，显式选择 `shared-flash`，保留 60 RPM、5 并发、3 把有效 Key，填原因、预览并确认保存。看到「测试策略已复核」。B 历史演练 Key 不因同名而获得调用能力，仍占名额，必要时先吊销。甲方二企不调用。
+4. 在上述企业各点「邀请登录」，用不同用户名和邮箱（例如 `member-a`、`member-b`，邮箱使用 `@example.org`），在独立浏览器打开一次性链接设置新密码。登录企业控制台，确认只见本企业授权的模型与售价；「测试账户」应为 10 元，不能进入经营订单、充值或报表。若要检查同企业共享，再给甲方一企邀请第二人；给甲方二企邀请独立成员用于确认未扣费。
+5. 分别进入企业「API Key 管理」→「创建 Key」，选择 `shared-flash`。仅在首次展示时用于下一步，勿保存到文件、聊天、截图或命令历史。不要使用真实凭据。
+
+### 3. 只换虚拟 Key，核验同名不同价
+
+终端三，根目录执行。每次运行只调用一次，先用甲方再用乙方，**不要多点重试**。只打印状态和本次请求 ID，不输出响应正文或凭据。
+
+```bash
+uv run --offline python -I - <<'PY'
+from getpass import getpass
+import httpx
+secret = getpass('本机测试虚拟 Key：')
+with httpx.Client(base_url='http://127.0.0.1:18088', trust_env=False, follow_redirects=False,
+                  headers={'Authorization':'Bearer '+secret}) as c:
+    r = c.get('/v1/models')
+    ids = [m['id'] for m in r.json().get('data', [])] if r.status_code == 200 else []
+    print('模型列表', r.status_code, ids)
+    if 'shared-flash' in ids:
+        r = c.post('/v1/chat/completions', json={'model':'shared-flash', 'max_tokens':50,
+                   'messages':[{'role':'user','content':'test'}]})
+        print('调用状态', r.status_code, '网关请求 ID', r.headers.get('x-request-id'))
+PY
+```
+
+返回 200 后刷新各自「测试账户」。假上游输入 37、缓存 0、输出 50；甲扣 `37×3 + 50×12 = 711` 微元，余额 `9.999289`，乙扣 `948` 微元，余额 `9.999052`；冻结均为零。甲方二企应仍为 `10.000000`，自营原账不得出现这两笔。两笔估算成本均为 474 微元，企业不应看到成本。重复发送是新请求，会再次扣测试余额。
+
+### 4. 反向验证与结束
+
+- 甲方修改售价、恢复历史版本，确认乙方价格及两边历史扣费均不变。低于成本拒绝；用运营账号查看无成本，用财务账号查看双价但不能发布。未在本租户发布的 ID 不可调用。
+- 甲方「轮换凭据」选版本 2，旧版本不得再选；「停用渠道」后甲方不能取得可用模型，乙方仍可列出。平台可收紧乙方上限或暂停许可，不能代绑定。暂停后拒绝调用，恢复许可不重发旧请求。测试代码另用可控假上游检查排队调价、撤权、停启、轮换、槽位释放和重放，不用人工制造故障。
+- 检查甲乙互换企业详情 ID 应 404，直接访问 `/api/admin/funds`、`/api/admin/audit` 应 403，企业 `/api/console/balance` 不可用。不同账号切换、后退和 390px 宽度检查无旧身份残留、无秘密展示。退出登录后在本人启动的两个服务终端分别 `Ctrl+C`，勿终止其他进程。
+- 入口、表、预检审批、操作限制见 [MT-CD 入口](docs/MT_CD_ENTRIES.md)。原 S 导入命令现须将 `--tenant <已核验自营代码>` 放在 `models import` 前。浏览器回归要分别运行原 `pnpm test:e2e` 及 `PORTAL_EXERCISE=cd pnpm test:e2e`，各用全新独立测试目录；只跑其中一组不是全部验收。
 
 ## MT-B 手动验收（WSL / Bash）
 

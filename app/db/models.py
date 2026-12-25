@@ -631,3 +631,126 @@ class GatewayModel(Revision, Base):
             for k in ("sale", "cost")
         ),
     )
+
+
+class PurchasePermit(Base):
+    """One verified physical user, one immutable owner and one approved Flash pool."""
+
+    __tablename__ = "purchase_permits"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenants.id"), primary_key=True)
+    subject: Mapped[uuid.UUID] = mapped_column(unique=True)
+    alias: Mapped[str] = mapped_column(String(64))
+    max_capacity: Mapped[int]
+    ceiling: Mapped[int]
+    capacity: Mapped[int]
+    permitted: Mapped[bool] = mapped_column(default=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    subscribed: Mapped[bool] = mapped_column(default=False)
+    revision: Mapped[int] = mapped_column(default=1)
+    generation: Mapped[int] = mapped_column(default=1)
+    __table_args__ = (
+        CheckConstraint(
+            "capacity BETWEEN 1 AND 40 AND ceiling BETWEEN 1 AND max_capacity "
+            "AND max_capacity BETWEEN 1 AND 40 AND revision>0 AND generation>0",
+            name="ck_purchase_limit",
+        ),
+    )
+
+
+class CredentialRef(Base):
+    __tablename__ = "credential_refs"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("purchase_permits.tenant_id"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    slot: Mapped[uuid.UUID] = mapped_column(unique=True)
+    __table_args__ = (CheckConstraint("version>0", name="ck_ref_version"),)
+
+
+class PurchaseBinding(Base):
+    __tablename__ = "purchase_bindings"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    version: Mapped[int]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "version"], ["credential_refs.tenant_id", "credential_refs.version"]
+        ),
+    )
+
+
+class TenantDirectory(Base):
+    __tablename__ = "tenant_directories"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("purchase_permits.tenant_id"), primary_key=True
+    )
+    revision: Mapped[int] = mapped_column(default=1)
+
+
+class TenantModel(Base):
+    __tablename__ = "tenant_models"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenant_directories.tenant_id"))
+    public_id: Mapped[str] = mapped_column(String(200))
+    normalized: Mapped[str] = mapped_column(String(200))
+    name: Mapped[str] = mapped_column(String(200))
+    default_max_tokens: Mapped[int]
+    published: Mapped[bool] = mapped_column(default=False)
+    generation: Mapped[int] = mapped_column(default=1)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "id"),
+        UniqueConstraint("tenant_id", "normalized"),
+        CheckConstraint("normalized=lower(public_id) AND default_max_tokens BETWEEN 1 AND 393216"),
+    )
+
+
+class TenantPrice(Base):
+    __tablename__ = "tenant_prices"
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    model_id: Mapped[uuid.UUID]
+    kind: Mapped[str]
+    version: Mapped[int]
+    input: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    cached: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    output: Mapped[Decimal] = mapped_column(Numeric(8, 2))
+    reason: Mapped[str]
+    operator: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "model_id"], ["tenant_models.tenant_id", "tenant_models.id"]
+        ),
+        UniqueConstraint("model_id", "kind", "version"),
+        CheckConstraint(
+            "kind IN ('sale','cost') AND version>0 AND input>=cached AND cached>=0 AND output>=0 "
+            "AND (kind='cost' OR (cached>0 AND output>0))"
+        ),
+    )
+
+
+class TestGrant(Base):
+    __test__ = False
+    __tablename__ = "exercise_grants"
+    epoch: Mapped[int] = mapped_column(default=1)
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("customer_policies.customer_id"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("tenant_directories.tenant_id"))
+    revision: Mapped[int]
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "customer_id"], ["customers.tenant_id", "customers.id"]),
+        UniqueConstraint("tenant_id", "customer_id"),
+    )
+
+
+class ExerciseKey(Base):
+    __tablename__ = "exercise_keys"
+    key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"), primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    customer_id: Mapped[uuid.UUID]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["exercise_grants.tenant_id", "exercise_grants.customer_id"],
+        ),
+    )

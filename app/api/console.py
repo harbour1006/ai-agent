@@ -20,6 +20,7 @@ from app.api.topups import payment_url
 from app.config import DEFAULT_KEY_CONCURRENCY_LIMIT, DEFAULT_KEY_RPM_LIMIT
 from app.core import catalog, tenancy
 from app.core import console as views
+from app.core import directory as scoped
 from app.core.admin_operations import AdminOperations
 from app.core.audit import record_audit
 from app.core.errors import GatewayError
@@ -179,6 +180,19 @@ async def models(request: Request, cid: CID, key_id: UUID | None = None):
             else await active_keys(db, cid, request.state.enterprise_actor.tenant_id)
         )
         policy = await db.get(CustomerPolicy, cid)
+        actor = request.state.enterprise_actor
+        if actor.directory_open:
+            if not await scoped.confirmed(db, actor.tenant_id, policy):
+                return {"items": []}
+            marked = await scoped.purpose(db, actor.tenant_id, [k.id for k in keys])
+            return {
+                "items": views.model_views(
+                    await scoped.routes(db, actor.tenant_id, management=True),
+                    policy,
+                    [k for k in keys if k.id in marked],
+                    bool(key_id),
+                )
+            }
     return {"items": views.model_views(await catalog.routes(request), policy, keys, bool(key_id))}
 
 
@@ -202,9 +216,13 @@ async def key_summary(request: Request, cid: CID):
         )
         total = len(await active_keys(db, cid, request.state.enterprise_actor.tenant_id))
         allowed = {m.lower() for m in policy.allowed_models} if policy else set()
+        reviewed = not actor.directory_open or await scoped.confirmed(db, actor.tenant_id, policy)
+        if not reviewed:
+            allowed.clear()
         models = await tenancy.grant_ids(actor, request, db)
         return dict(
-            self_service=bool(policy and policy.self_service),
+            **({"confirmed": reviewed} if actor.directory_open else {}),
+            self_service=bool(reviewed and policy and policy.self_service),
             active_keys=total,
             max_keys=policy.max_keys if policy else None,
             rpm_limit=policy.rpm_limit if policy else None,
@@ -227,6 +245,14 @@ async def keys(request: Request, cid: CID, params: Annotated[KeyList, Query()]):
         query = query.where(ApiKey.status == params.status)
     async with request.app.state.sessions() as db:
         total, rows = await fetch(db, query, params)
+        actor = request.state.enterprise_actor
+        if actor.directory_open:
+            marked = await scoped.purpose(db, actor.tenant_id, [r[0].id for r in rows])
+            return page(
+                params,
+                total,
+                [views.key_view(k) | dict(exercise_callable=k.id in marked) for (k,) in rows],
+            )
         return page(params, total, [views.key_view(k) for (k,) in rows])
 
 
@@ -236,6 +262,14 @@ async def key_detail(request: Request, cid: CID, key_id: UUID):
         return views.key_view(
             await own_key(db, cid, key_id, request.state.enterprise_actor.tenant_id)
         )
+
+
+@router.get("/exercise-account")
+async def exercise_account(request: Request, cid: CID):
+    actor = request.state.enterprise_actor
+    if not actor.directory_open:
+        raise forbidden()
+    return await request.app.state.exercise.account(actor.tenant_id, cid)
 
 
 class Issue(NewCustomer):

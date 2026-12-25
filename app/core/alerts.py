@@ -27,6 +27,15 @@ ALERT_TAGS = frozenset(
 logger = logging.getLogger("gateway.alert")
 
 
+class ScopedAlerts:
+    def __init__(self, alerter, owner):
+        self.alerter = alerter
+        self.owner = str(owner)
+
+    def notify(self, tag, fields):
+        self.alerter.notify(tag, {**fields, "tenant_id": self.owner})
+
+
 class Alerter:
     def __init__(
         self,
@@ -42,16 +51,20 @@ class Alerter:
         self._last_sent: dict[str, float] = {}
         self._tasks: set[asyncio.Task[None]] = set()
 
+    def scoped(self, owner):
+        return ScopedAlerts(self, owner)
+
     def notify(self, tag: str, fields: dict[str, object]) -> None:
         """Fire-and-forget. ``fields`` must not contain secrets, prompts or upstream text."""
         logger.error("alert", extra={"fields": {"tag": tag, **fields}})
         if self._webhook_url is None:
             return
         now = self._clock()
-        last = self._last_sent.get(tag)
+        dedup = tag + ":" + str(fields.get("tenant_id", ""))
+        last = self._last_sent.get(dedup)
         if last is not None and now - last < self._dedup_seconds:
             return
-        self._last_sent[tag] = now
+        self._last_sent[dedup] = now
         task = asyncio.get_running_loop().create_task(self._send(tag, fields))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)

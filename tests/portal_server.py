@@ -240,6 +240,55 @@ async def seed_exercises(url: str, password: str) -> None:
         await engine.dispose()
 
 
+async def seed_cd(url, password, folder):
+    from app.core.catalog import FLASH
+    from app.core.procurement import Registration, register
+    from app.db.repo import Management
+    from tests.exercise import Exercise
+
+    await seed_exercises(url, password)
+    engine = create_engine(url)
+    credentials = []
+    allowed = {}
+    try:
+        async with create_session_factory(engine).begin() as db:
+            for t in await db.scalars(select(Tenant)):
+                g = Registration(
+                    tenant_id=t.id,
+                    subject=uuid4(),
+                    alias="local",
+                    ceiling=10,
+                    slots=[uuid4(), uuid4()],
+                    model=FLASH,
+                    purpose="inference",
+                    endpoint="local-fake",
+                )
+                await register(db, g, "fixture")
+                if t.self_operated:
+                    continue
+                for i, slot in enumerate(g.slots, 1):
+                    credentials.append(
+                        dict(
+                            tenant=str(t.id),
+                            subject=str(g.subject),
+                            slot=str(slot),
+                            version=i,
+                            purpose="inference",
+                            secret=secrets.token_hex(32),
+                        )
+                    )
+                for name in ["甲方一企", "甲方二企"] if t.code == "exercise-a" else ["乙方一企"]:
+                    customer = await Management(db, "fixture", owner=t.id).create_customer(name)
+                    allowed[customer.id] = t.id
+    finally:
+        await engine.dispose()
+    os.environ.pop("MT_B_TENANTS", None)
+    os.environ.update(
+        MT_C_EXERCISE="1", MT_C_INFERENCE=json.dumps(credentials), MOCK_PAYMENT_ENABLED="false"
+    )
+    return Exercise(allowed, folder, uuid4())
+
+
 def enable_manual_grants(root: Path) -> None:
     """Opt-in Linux demo only. The local operator owns both the directory and process."""
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
@@ -323,6 +372,8 @@ if __name__ == "__main__":
         command.upgrade(config, "head")
         os.environ["MT_ISOLATED_TENANT_ID"] = str(SELF)
         os.environ.pop("MT_B_TENANTS", None)
+        os.environ.pop("MT_C_EXERCISE", None)
+        os.environ.pop("MT_C_INFERENCE", None)
         password = os.environ.pop("E2E_PASS")
         asyncio.run(seed_portal(url, password))
         with patch("getpass.getpass", return_value=password):
@@ -364,11 +415,24 @@ if __name__ == "__main__":
             ALERT_WEBHOOK_URL="",
         )
         try:
-            args = ["models", "import", "--file", str(source), "--apply", "--operator", "e2e"]
+            args = [
+                "--tenant",
+                "test-self",
+                "models",
+                "import",
+                "--file",
+                str(source),
+                "--apply",
+                "--operator",
+                "e2e",
+            ]
             if asyncio.run(main_async([*args, "--reason", "演示初始化"], url)):
                 raise RuntimeError("catalog import failed")
             asyncio.run(seed_demo(url))
-            if os.environ.get("PORTAL_EXERCISE") == "seed":
+            exercise = None
+            if os.environ.get("PORTAL_EXERCISE") == "cd":
+                exercise = asyncio.run(seed_cd(url, password, folder))
+            elif os.environ.get("PORTAL_EXERCISE") == "seed":
                 asyncio.run(seed_exercises(url, password))
             elif os.environ.get("PORTAL_EXERCISE") == "manual":
                 enable_manual_grants(db.parent)
@@ -384,7 +448,11 @@ if __name__ == "__main__":
                 return time.monotonic() + (61 if db.with_suffix(".advance").exists() else 0)
 
             uvicorn.run(
-                create_app(settings, rate_limiter=SlidingWindowRateLimiter(clock=admission_clock)),
+                create_app(
+                    settings,
+                    rate_limiter=SlidingWindowRateLimiter(clock=admission_clock),
+                    exercise=exercise,
+                ),
                 host="127.0.0.1",
                 port=PORT,
                 proxy_headers=False,

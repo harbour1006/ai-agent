@@ -49,7 +49,9 @@ def _identity(user: User, name: str | None) -> dict:
         "id": user.id,
         "tenant_id": user.tenant_id,
         "business_open": user.business_open,
+        "directory_open": user.directory_open,
         "enterprise_open": user.enterprise_open,
+        "procurement_open": getattr(user, "procurement_open", False),
         "username": user.username,
         "email": user.email,
         "display_name": user.display_name,
@@ -112,6 +114,10 @@ async def _login(request: Request, response: Response, account: str, password: s
                 last_active_at=now,
                 expires_at=now + LIFETIME,
             )
+        )
+        user.procurement_open = bool(
+            getattr(request.app.state, "procurement", None)
+            and user.role in ("super_admin", "platform_admin")
         )
         record_audit(db, f"web.{user.id}", "user.login", "user", user.id)
     set_cookie(request, response, SESSION, token)

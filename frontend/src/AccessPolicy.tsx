@@ -6,7 +6,7 @@ import { useSubmit, type Key } from './consoleApi'
 import s from './Console.module.css'
 
 type Policy = {
-  configured: boolean; revision: number; self_service: boolean; allowed_models: string[]
+  confirmed?: boolean; configured: boolean; revision: number; self_service: boolean; allowed_models: string[]
   rpm_limit: number | null; concurrency_limit: number | null; max_keys: number | null
   active_keys: number; available_models: string[]; keys: Pick<Key, 'id'|'name'|'rpm_limit'|'concurrency_limit'|'allowed_models'>[]
 }
@@ -30,7 +30,13 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
   const exceeded = p.keys.filter(k => k.rpm_limit > values.rpm_limit || k.concurrency_limit > values.concurrency_limit)
   const conflicts = [...new Set([...wildcard, ...outside, ...exceeded])]
   const over = p.active_keys > values.max_keys
-  const invalid = over || !!conflicts.length || !reason.trim() || !models.length || fields.some(f => !Number.isInteger(values[f]) || values[f] < 1 || values[f] > 2147483647)
+  const missing = [
+    !models.length && '勾选至少一个授权模型',
+    !reason.trim() && '填写变更原因',
+    ...fields.filter(f => !Number.isInteger(values[f]) || values[f] < 1 || values[f] > 2147483647)
+      .map(f => `将${limits[f]}设为 1～2147483647 的整数`),
+  ].filter(Boolean)
+  const invalid = over || !!conflicts.length || missing.length > 0
   function save() {
     if (invalid) return
     if (!confirm) return setConfirm(true)
@@ -45,10 +51,11 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
         <div className={s.row}>{fields.map(f => <label key={f}>{limits[f]}<br />
           <InputNumber aria-label={limits[f]} value={values[f] || null} onChange={n => setValues({...values, [f]: n ?? 0})} /></label>)}</div>
         <strong>授权模型（至少一个）</strong>
-        {!choices.length ? <p>暂无可授权模型，请联系租户管理员。</p> : <Checkbox.Group value={models} onChange={setModels}
+        {!choices.length ? <p>暂无可授权模型，请先核对采购许可、渠道是否就绪和模型是否已上架。</p> : <Checkbox.Group value={models} onChange={setModels}
           options={choices.map(id => ({value: id, label: id + (available.has(norm(id)) ? '' : '（当前不可用）')}))} />}
         <Input.TextArea aria-label="变更原因" placeholder="请填写变更原因" value={reason} maxLength={200} onChange={e => setReason(e.target.value)} />
       </>}
+      {!confirm && <div role="status">{missing.length ? `请先${missing.join('、')}。` : '点击「预览变更」，再点「确认保存策略」才会生效。'}</div>}
       <div>有效 Key {p.active_keys} 把 · 通配 {wildcard.length} · 超范围 {outside.length} · 单 Key 超限 {exceeded.length}</div>
       {confirm && <>
         <div>自助管理：{p.self_service ? '开启' : '关闭'} → {self ? '开启' : '关闭'}</div>
@@ -81,7 +88,8 @@ export default function AccessPolicy({user, customer}: {user: User; customer: {i
     </div>
     {query.isPending ? <Spin /> : query.isError || !p?.keys ? <p>授权策略暂不可用，请刷新策略。</p> : <>
       {saved && <Alert type="success" message="策略已保存" showIcon />}
-      {!p.configured ? <p>未配置策略 · 客户自助关闭，保留原有签发规则。</p> : <>
+      {user.directory_open && <Alert type={p.confirmed ? 'info':'warning'} showIcon message={p.confirmed ? '测试策略已复核，旧演练 Key 仍不可调用。' : '测试策略待复核。请由租户管理员点击「编辑授权策略」，勾选模型并填写变更原因，再点「预览变更 → 确认保存策略」。保存后再签发测试 Key。'} />}
+      {!p.configured ? <p>{user.directory_open ? '未配置策略 · 客户自助关闭。' : '未配置策略 · 客户自助关闭，保留原有签发规则。'}</p> : <>
         <p>自助管理已{p.self_service ? '开启' : '关闭'} · 有效 Key {p.active_keys} / {p.max_keys} · 总 RPM {p.rpm_limit} · 总并发 {p.concurrency_limit}</p>
         <p>授权模型：{names(p.allowed_models)}</p></>}
     </>}

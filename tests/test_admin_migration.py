@@ -18,6 +18,7 @@ def test_admin_migration(db: Db):
     config = _config(db.url)
     config.attributes["verify_mt_copy"] = self_mapping
     config.attributes["verify_mt_b"] = self_mapping
+    config.attributes["verify_mt_cd"] = self_mapping
     actor_id = uuid4()
 
     async def add_actor(repo):

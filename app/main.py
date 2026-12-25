@@ -13,7 +13,18 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api import access_policy, admin, auth, chat, console, health, models, platform, topups
+from app.api import (
+    access_policy,
+    admin,
+    auth,
+    chat,
+    console,
+    health,
+    models,
+    platform,
+    procurement,
+    topups,
+)
 from app.api.admin import catalog, funds, insights, reads, writes
 from app.config import Settings, get_settings
 from app.core.alerts import Alerter
@@ -24,6 +35,7 @@ from app.core.gate import ConcurrencyGate, InMemoryConcurrencyGate, KeyConcurren
 from app.core.logging import configure_logging
 from app.core.login_limiter import LoginLimiter
 from app.core.payments import Payments
+from app.core.procurement import Resolver
 from app.core.proxy import ProxyContext
 from app.core.ratelimit import RateLimiter, SlidingWindowRateLimiter
 from app.core.tenancy import verified
@@ -73,6 +85,7 @@ _STATUS_CODES = {404: "not_found", 405: "method_not_allowed"}
 def create_app(
     settings: Settings | None = None,
     *,
+    exercise=None,
     rate_limiter: RateLimiter | None = None,
     gate: ConcurrencyGate | None = None,
 ) -> FastAPI:
@@ -81,16 +94,24 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved = settings or get_settings()
+        app.state.procurement = Resolver.load(resolved)
         configure_logging()
         engine = create_engine(resolved.database_url.get_secret_value())
         sessions = create_session_factory(engine)
+        app.state.exercise = exercise
+        if exercise:
+            sessions.configure(info={"exercise": exercise})
         app.state.sessions = sessions
         app.state.web_origin = resolved.web_origin
         app.state.login_limiter = LoginLimiter()
         app.state.invite_limiter = LoginLimiter()
         repo = Repository(sessions)
-        async with httpx.AsyncClient(trust_env=not resolved.mock_payment_enabled) as client:
+        async with httpx.AsyncClient(
+            trust_env=not (resolved.mock_payment_enabled or app.state.procurement)
+        ) as client:
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)
+            if exercise:
+                await exercise.start(resolved, sessions, app.state.procurement, alerter)
             settler = Settler(BalanceRepository(sessions), alerter, resolved)
             # Single instance: no request of ours is in flight yet, so every held hold is stale.
             async with sessions() as db:
@@ -112,6 +133,7 @@ def create_app(
                 key_limiter=KeyConcurrencyLimiter(),
                 alerter=alerter,
                 settler=settler,
+                exercise=exercise,
             )
             monitor = None
             if compatible and resolved.mock_payment_enabled:
@@ -127,6 +149,8 @@ def create_app(
                 if monitor:
                     monitor.cancel()
                     await asyncio.gather(monitor, return_exceptions=True)
+                if exercise:
+                    await exercise.close()
                 await settler.aclose()
                 await alerter.aclose()
                 await engine.dispose()
@@ -138,6 +162,7 @@ def create_app(
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(platform.router)
+    app.include_router(procurement.router)
     app.include_router(admin.router)
     app.include_router(access_policy.router)
     app.include_router(console.router)
