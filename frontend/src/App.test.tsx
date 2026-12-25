@@ -95,3 +95,58 @@ it.each([
   expect(screen.queryByText('客户管理')).not.toBeInTheDocument()
   expect(screen.queryByText('资金管理')).not.toBeInTheDocument()
 })
+
+const exercise = {id:'actor', tenant_id:'tenant-a', username:'模拟账号', enterprise_open:true, business_open:false, permissions:['manage_users']}
+
+it.each([['super_admin','/admin/orders'],['operator','/admin/usage'], ['finance','/admin/api-keys'],['customer','/console/models'],['customer','/console/funds']])('limits exercise navigation: %s %s', async (role, path) => {
+  const fetcher = vi.fn(async () => Response.json({...exercise, role}))
+  vi.stubGlobal('fetch', fetcher)
+  open(path)
+  expect(await screen.findByText('无访问权限')).toBeVisible()
+  expect(fetcher).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText(/模型与售价|资金管理|经营报表|资金流水/)).toBeNull()
+})
+
+it('loads only enterprise grants for an exercise customer and clears them on back navigation', async () => {
+  let account = {...exercise, role:'customer', customer_id:'a1', customer_name:'演练一号'}
+  const fetcher = vi.fn(async (url:string) => Response.json(url.endsWith('key-summary')
+    ? {self_service:false,active_keys:0,allowed_models:[]} : account))
+  vi.stubGlobal('fetch', fetcher)
+  open('/console')
+  expect(await screen.findByText('演练一号')).toBeVisible()
+  expect(await screen.findByText('企业授权')).toBeVisible()
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me','/api/console/workspace','/api/console/key-summary'])
+  account = {...account, id:'another', customer_id:'b1', tenant_id:'tenant-b', customer_name:'演练二号'}
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  expect(await screen.findByText('演练二号')).toBeVisible()
+  expect(screen.queryByText('演练一号')).toBeNull()
+})
+
+it('does not request activity, policy or balances in an exercise finance detail', async () => {
+  const id = crypto.randomUUID()
+  const fetcher = vi.fn(async (url:string) => Response.json(url.endsWith('/me')
+    ? {...exercise, role:'finance', permissions:[]}
+    : {id, name:'甲方一号', created_at:new Date().toISOString(), status:'active'}))
+  vi.stubGlobal('fetch', fetcher)
+  open('/admin/customers/' + id)
+  expect(await screen.findByText('甲方一号')).toBeVisible()
+  expect(screen.queryByText(/资金账户|余额|签发|查看 Key/)).toBeNull()
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me', '/api/admin/customers/' + id])
+})
+
+it('ignores late 401 responses from an old tenant after the active account changes', async () => {
+  let finish!: (reply: Response) => void
+  const pending = new Promise<Response>(resolve => { finish = resolve })
+  let account = {...exercise, role:'super_admin'}
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => path === '/api/auth/me' ? Response.json(account) : pending))
+  open('/admin')
+  expect(await screen.findByText('模拟账号')).toBeVisible()
+  const stale = api('/api/admin/customers')
+  account = {...account, id:'another', tenant_id:'tenant-b', username:'新账号'}
+  window.dispatchEvent(new PopStateEvent('popstate'))
+  expect(await screen.findByText('新账号')).toBeVisible()
+  finish(Response.json({error:{code:'expired'}}, {status:401}))
+  await expect(stale).rejects.toMatchObject({name:'AbortError'})
+  expect(screen.getByText('新账号')).toBeVisible()
+  expect(screen.queryByText('模拟账号')).toBeNull()
+})

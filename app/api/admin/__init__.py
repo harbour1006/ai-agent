@@ -7,7 +7,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import current_user, require_csrf
@@ -35,7 +34,7 @@ def missing() -> GatewayError:
 
 def check_manager(actor: User) -> None:
     if not actor.tenant_id or (
-        actor.role != "super_admin" and not (actor.role == "operator" and actor.business_open)
+        actor.role != "super_admin" and not (actor.role == "operator" and actor.enterprise_open)
     ):
         raise forbidden()
 
@@ -65,6 +64,8 @@ class Filters(BaseModel):
 
     def scope(self, query, actor: User, status):
         query = query.where(User.tenant_id == actor.tenant_id)
+        if not actor.enterprise_open:
+            query = query.where(User.customer_id.is_(None))
         if actor.role == "operator":
             query = query.where(User.role == "customer")
         if self.role:
@@ -99,7 +100,7 @@ Params = Annotated[Filters, Query()]
 
 @router.get("/admin/customer-options")
 async def customer_options(request: Request, actor: Manager, params: Params):
-    if not actor.business_open:
+    if not actor.enterprise_open:
         raise forbidden()
     query = select(Customer.id, Customer.name).where(
         Customer.status == "active", Customer.tenant_id == actor.tenant_id
@@ -180,7 +181,7 @@ async def create_user(db: AsyncSession, actor: User, body: NewUser) -> User:
         raise GatewayError(
             400, "账号信息无效", "invalid_request_error", "invalid_identity"
         ) from None
-    if body.customer_id and not actor.business_open:
+    if body.customer_id and not actor.enterprise_open:
         raise forbidden()
     if body.customer_id and not await invitations.active_customer(
         db, body.customer_id, actor.tenant_id
@@ -194,12 +195,7 @@ async def create_user(db: AsyncSession, actor: User, body: NewUser) -> User:
         email_normalized=normalize(body.email),
     )
     db.add(user)
-    try:
-        await db.flush()
-    except IntegrityError:
-        raise GatewayError(
-            409, "用户名或邮箱已存在", "invalid_request_error", "identity_exists"
-        ) from None
+    await db.flush()
     return user
 
 
@@ -211,7 +207,7 @@ async def managed_user(db: AsyncSession, actor: User, user_id: UUID) -> User:
     if not row or (
         row.customer_id
         and (
-            not actor.business_open
+            not actor.enterprise_open
             or not await invitations.active_customer(db, row.customer_id, actor.tenant_id)
         )
     ):
@@ -231,7 +227,8 @@ async def invite(request: Request, body: NewUser | Reissue):
         if isinstance(body, Reissue):
             target = await managed_user(db, actor, body.user_id)
         else:
-            target = await create_user(db, actor, body)
+            async with invitations.new_identity(request, db, actor):
+                target = await create_user(db, actor, body)
         purpose = "reset" if target.status == "reset_required" else "activate"
         path = await invitations.issue(db, actor, target, purpose)
         return {"link": request.app.state.web_origin + path}

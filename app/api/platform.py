@@ -237,7 +237,11 @@ async def execute(request, action, body, tid=None):
             if isinstance(body, Rename):
                 t.name = body.name
             elif isinstance(body, Invite):
-                path = await first_invite(db, actor, t, body)
+                if body.resend:
+                    path = await first_invite(db, actor, t, body)
+                else:
+                    async with invitations.new_identity(request, db, actor):
+                        path = await first_invite(db, actor, t, body)
                 extra["link"] = request.app.state.web_origin + path
             else:
                 desired = "active" if action == "tenant.enable" else "disabled"

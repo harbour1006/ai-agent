@@ -34,6 +34,7 @@ async def web(db):
     app = FastAPI()
     app.state.sessions = create_session_factory(engine)
     app.state.login_limiter = LoginLimiter()
+    app.state.invite_limiter = LoginLimiter()
     app.state.web_origin = ORIGIN
     app.include_router(auth.router)
     app.include_router(admin.router)

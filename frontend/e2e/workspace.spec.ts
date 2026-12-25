@@ -251,6 +251,6 @@ test('双客户零余额、自助授权、模拟到账、总限额、下架与�
   await admin.getByText('确认启用').click()
   await expect(admin.getByText('停用客户')).toBeVisible()
   expect((await a.request.get(api+'overview')).status()).toBe(401)
-  execFileSync('uv',['run','python','scripts/gwctl.py','balance','verify'],{cwd:'..',stdio:'ignore',env:{...process.env,DATABASE_URL:`sqlite+aiosqlite:///${process.env.PORTAL_TEST_DIR}/gateway_test.sqlite3`}})
+  execFileSync('uv',['run','python','scripts/gwctl.py','--tenant','test-self','balance','verify'],{cwd:'..',stdio:'ignore',env:{...process.env,DATABASE_URL:`sqlite+aiosqlite:///${process.env.PORTAL_TEST_DIR}/gateway_test.sqlite3`}})
   await Promise.all([a.close(),b.close(),peer.close()])
 })

@@ -1,13 +1,16 @@
-"""MT-A: business tables are still single-owner. No implicit tenant selection."""
+"""Separate identity, rehearsal management and verified single-owner business."""
 
+import json
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Customer, Tenant, User
+from app.core.keys import KEY_PREFIX
+from app.db.models import Tenant, User
 
 STAFF = ("super_admin", "operator", "finance")
 
@@ -47,29 +50,79 @@ def legacy_scope(*, active=True):
 async def verified(db: AsyncSession, *, active=True) -> UUID | None:
     if not isolated(db.get_bind().engine.url):
         return None
-    owner = await db.scalar(legacy_scope(active=active))
-    if owner is None or await db.scalar(
-        select(Customer.id).where(Customer.tenant_id != owner).limit(1)
+    # 0011 enforces that only this owner can have nonzero balances, orders,
+    # holds, ledger or usage. Enterprise and key inventory is scoped separately.
+    return await db.scalar(legacy_scope(active=active))
+
+
+def _unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError
+    return dict(pairs)
+
+
+async def rehearsal(db: AsyncSession, tenant: Tenant) -> tuple[str, ...] | None:
+    """None denies management. Empty grants permit inventory but no new grants."""
+    if (
+        not isolated(db.get_bind().engine.url)
+        or tenant.self_operated
+        or not tenant.onboarded
+        or tenant.status != "active"
+        or not tenant.first_admin_id
     ):
         return None
-    return owner
+    try:
+        data = json.loads(os.environ.get("MT_B_TENANTS", "{}"), object_pairs_hook=_unique)
+        models = data[str(tenant.id)]
+        if (
+            not isinstance(models, list)
+            or any(
+                not isinstance(m, str)
+                or m.startswith(KEY_PREFIX)
+                or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}", m)
+                for m in models
+            )
+            or len({m.lower() for m in models}) != len(models)
+        ):
+            return None
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return None
+    if not await db.scalar(
+        select(User.id).where(
+            User.id == tenant.first_admin_id,
+            User.tenant_id == tenant.id,
+            User.role == "super_admin",
+        )
+    ):
+        return None
+    return tuple(models)
 
 
-async def check_identity(db: AsyncSession, user_id: UUID) -> tuple[bool, bool]:
+async def check_identity(db: AsyncSession, user_id: UUID):
     row = (
         await db.execute(select(User.tenant_id, User.role).where(User.id == user_id))
     ).one_or_none()
+    denied = (False, False, None)
     if row is None:
-        return False, False
+        return denied
     if row.role == "platform_admin":
-        return row.tenant_id is None, False
+        return row.tenant_id is None, False, None
     if not row.tenant_id or row.role not in (*STAFF, "customer"):
-        return False, False
+        return denied
     tenant = await db.get(Tenant, row.tenant_id, with_for_update={"read": True})
     if not tenant or not tenant.onboarded or tenant.status != "active":
-        return False, False
+        return denied
     business = tenant.legacy_verified and tenant.self_operated and tenant.id == await verified(db)
-    return row.role in STAFF or business, business
+    models = await rehearsal(db, tenant)
+    return row.role in STAFF or business or models is not None, business, models
+
+
+async def grant_ids(actor, request, db=None):
+    if actor.business_open:
+        from app.core.catalog import routes
+
+        return [m.id for m in await routes(request, db)]
+    return list(actor.rehearsal_models or ())
 
 
 def business_audit_scope(db: AsyncSession) -> str | None:

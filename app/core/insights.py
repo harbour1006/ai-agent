@@ -17,6 +17,8 @@ from sqlalchemy.orm import aliased
 from app.config import Settings
 from app.core.errors import GatewayError
 from app.core.margin import BEIJING, margin_report, utc
+from app.core.tenancy import legacy_scope
+from app.db.admin_queries import legacy_enterprises
 from app.db.models import (
     LEDGER_CHARGE,
     LEDGER_REVERSAL,
@@ -159,7 +161,11 @@ class Filters:
         self.request_id = request_id
 
     def apply(self, query, u=UsageRecord):
-        query = query.where(u.started_at >= self.range.start, u.started_at < self.range.end)
+        query = query.where(
+            u.customer_id.in_(legacy_enterprises().correlate(None)),
+            u.started_at >= self.range.start,
+            u.started_at < self.range.end,
+        )
         for column, value in (
             (u.customer_id, self.customer_id),
             (u.key_id, self.key_id),
@@ -237,11 +243,12 @@ async def list_usage(
     u, c, k = UsageRecord, Customer, ApiKey
     query = (
         select(u, c.name.label("customer_name"), k.name.label("key_name"))
-        .join(c, c.id == u.customer_id)
-        .outerjoin(k, k.id == u.key_id)
+        .select_from(u)
+        .join(c, (c.id == u.customer_id) & c.tenant_id.in_(legacy_scope()))
+        .outerjoin(k, (k.id == u.key_id) & (k.customer_id == c.id) & (k.tenant_id == c.tenant_id))
     )
     query = filters.apply(query)
-    total = await db.scalar(select(func.count(u.id)).select_from(u).where(*_where_clauses(filters)))
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
     rows = (
         await db.execute(
             query.order_by(u.started_at.desc(), u.id.desc())
@@ -258,37 +265,16 @@ async def list_usage(
     }
 
 
-def _where_clauses(filters: Filters):
-    """Build the same predicates used on the joined query for the count query."""
-    u = UsageRecord
-    clauses = [u.started_at >= filters.range.start, u.started_at < filters.range.end]
-    for column, value in (
-        (u.customer_id, filters.customer_id),
-        (u.key_id, filters.key_id),
-        (u.model, filters.model),
-        (u.outcome, filters.outcome),
-        (u.usage_source, filters.usage_source),
-        (u.needs_reconcile, filters.needs_reconcile),
-        (u.request_id, filters.request_id),
-    ):
-        if value is not None:
-            clauses.append(column == value)
-    if filters.estimated is not None:
-        clauses.append(
-            (u.usage_source == USAGE_ESTIMATED)
-            if filters.estimated
-            else (u.usage_source != USAGE_ESTIMATED)
-        )
-    return clauses
-
-
 async def usage_detail(db: AsyncSession, actor, usage_id: UUID) -> dict | None:
     u, c, k = UsageRecord, Customer, ApiKey
     row = (
         await db.execute(
             select(u, c.name.label("customer_name"), k.name.label("key_name"))
-            .join(c, c.id == u.customer_id)
-            .outerjoin(k, k.id == u.key_id)
+            .select_from(u)
+            .join(c, (c.id == u.customer_id) & c.tenant_id.in_(legacy_scope()))
+            .outerjoin(
+                k, (k.id == u.key_id) & (k.customer_id == c.id) & (k.tenant_id == c.tenant_id)
+            )
             .where(u.id == usage_id)
         )
     ).first()
@@ -412,6 +398,7 @@ async def operations_report(
             ),
         )
         .where(
+            entry.customer_id.in_(legacy_enterprises()),
             entry.created_at >= range_.start,
             entry.created_at < range_.end,
             (entry.entry_type == LEDGER_CHARGE)
@@ -436,7 +423,13 @@ async def operations_report(
         [value for value in (usage_updated, ledger_updated) if value is not None],
         default=None,
     )
-    names = dict((await db.execute(select(Customer.id, Customer.name))).all())
+    names = dict(
+        (
+            await db.execute(
+                select(Customer.id, Customer.name).where(Customer.tenant_id.in_(legacy_scope()))
+            )
+        ).all()
+    )
     fin = financial(actor)
     summary = {
         "requests": report.usage.requests,

@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto'
 import {backend} from './local'
 
 function cli(...args:string[]) {
-  return execFileSync('uv', ['run','python','scripts/gwctl.py',...args], {
+  return execFileSync('uv', ['run','python','scripts/gwctl.py','--tenant','test-self',...args], {
     cwd:'..', encoding:'utf8', env:{...process.env,DATABASE_URL:`sqlite+aiosqlite:///${process.env.PORTAL_TEST_DIR}/gateway_test.sqlite3`},
   })
 }

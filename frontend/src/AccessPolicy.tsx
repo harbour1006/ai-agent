@@ -45,7 +45,7 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
         <div className={s.row}>{fields.map(f => <label key={f}>{limits[f]}<br />
           <InputNumber aria-label={limits[f]} value={values[f] || null} onChange={n => setValues({...values, [f]: n ?? 0})} /></label>)}</div>
         <strong>授权模型（至少一个）</strong>
-        {!choices.length ? <p>暂无模型，需先上架模型。</p> : <Checkbox.Group value={models} onChange={setModels}
+        {!choices.length ? <p>暂无可授权模型，请联系租户管理员。</p> : <Checkbox.Group value={models} onChange={setModels}
           options={choices.map(id => ({value: id, label: id + (available.has(norm(id)) ? '' : '（当前不可用）')}))} />}
         <Input.TextArea aria-label="变更原因" placeholder="请填写变更原因" value={reason} maxLength={200} onChange={e => setReason(e.target.value)} />
       </>}
@@ -81,7 +81,7 @@ export default function AccessPolicy({user, customer}: {user: User; customer: {i
     </div>
     {query.isPending ? <Spin /> : query.isError || !p?.keys ? <p>授权策略暂不可用，请刷新策略。</p> : <>
       {saved && <Alert type="success" message="策略已保存" showIcon />}
-      {!p.configured ? <p>未配置策略 · 客户自助关闭，保留原有签发和调用规则。</p> : <>
+      {!p.configured ? <p>未配置策略 · 客户自助关闭，保留原有签发规则。</p> : <>
         <p>自助管理已{p.self_service ? '开启' : '关闭'} · 有效 Key {p.active_keys} / {p.max_keys} · 总 RPM {p.rpm_limit} · 总并发 {p.concurrency_limit}</p>
         <p>授权模型：{names(p.allowed_models)}</p></>}
     </>}

@@ -187,7 +187,14 @@ class UserInvitation(Base):
 
 class CustomerPolicy(Base):
     __tablename__ = "customer_policies"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["customers.tenant_id", "customers.id"],
+            name="fk_customer_policies_owner",
+        ),
+        Index("ix_customer_policies_owner", "tenant_id", "customer_id"),
         CheckConstraint(
             "rpm_limit > 0 AND concurrency_limit > 0 AND max_keys > 0 AND revision > 0",
             name="ck_policy_limits",
@@ -215,7 +222,14 @@ class CustomerPolicy(Base):
 
 class ApiKey(Base):
     __tablename__ = "api_keys"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"],
+            ["customers.tenant_id", "customers.id"],
+            name="fk_api_keys_owner",
+        ),
+        Index("ix_api_keys_owner", "tenant_id", "customer_id"),
         CheckConstraint(f"status IN ('{KEY_ACTIVE}', '{KEY_REVOKED}')", name="ck_api_keys_status"),
         CheckConstraint("rpm_limit > 0", name="ck_api_keys_rpm_limit_positive"),
         CheckConstraint("concurrency_limit > 0", name="ck_api_keys_concurrency_limit_positive"),

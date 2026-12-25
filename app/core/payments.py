@@ -19,8 +19,10 @@ from app.config import Settings
 from app.core.alerts import Alerter
 from app.core.audit import record_audit
 from app.core.errors import GatewayError
+from app.core.tenancy import legacy_scope
 from app.db.models import (
     LEDGER_TOPUP,
+    ApiKey,
     Customer,
     LedgerEntry,
     MockPaymentTransaction,
@@ -167,12 +169,22 @@ class Payments:
                 raise _invalid("invalid_idempotency_key")
             digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         async with self._transaction() as session:
-            from app.core.tenancy import legacy_scope
-
             if not await session.scalar(legacy_scope().with_for_update(read=True)):
                 raise _invalid("customer_not_found", 404)
             # Serialize competing first uses of a customer's idempotency key.
-            if await session.get(Customer, customer_id, with_for_update=True) is None:
+            if not await session.scalar(
+                select(Customer.id)
+                .where(Customer.id == customer_id, Customer.tenant_id.in_(legacy_scope()))
+                .with_for_update()
+            ):
+                raise _invalid("customer_not_found", 404)
+            if key_id is not None and not await session.scalar(
+                select(ApiKey.id).where(
+                    ApiKey.id == key_id,
+                    ApiKey.customer_id == customer_id,
+                    ApiKey.tenant_id.in_(legacy_scope()),
+                )
+            ):
                 raise _invalid("customer_not_found", 404)
             if digest is not None:
                 existing = await session.scalar(
@@ -228,9 +240,17 @@ class Payments:
             )
         return order
 
+    @staticmethod
+    def _owned_orders():
+        return TopupOrder.customer_id.in_(
+            select(Customer.id).where(Customer.tenant_id.in_(legacy_scope(active=False)))
+        )
+
     async def get(self, order_id: UUID, customer_id: UUID | None = None) -> TopupOrder:
         async with self._transaction(write=False) as session:
-            order = await session.get(TopupOrder, order_id)
+            order = await session.scalar(
+                select(TopupOrder).where(self._owned_orders(), TopupOrder.id == order_id)
+            )
             if order is None or (customer_id is not None and customer_id != order.customer_id):
                 raise _invalid("order_not_found", 404)
             return order
@@ -239,7 +259,11 @@ class Payments:
         self, session: AsyncSession, order_id: UUID
     ) -> tuple[TopupOrder, MockPaymentTransaction]:
         # Same lock order for pay, cancel, callback and scanner.
-        order = await session.get(TopupOrder, order_id, with_for_update=True)
+        order = await session.scalar(
+            select(TopupOrder)
+            .where(self._owned_orders(), TopupOrder.id == order_id)
+            .with_for_update()
+        )
         if order is None:
             raise _invalid("order_not_found", 404)
         tx = await self.channel.query(session, order_id)
@@ -259,8 +283,6 @@ class Payments:
 
     async def pay(self, order_id: UUID) -> tuple[bytes, str]:
         async with self._transaction() as session:
-            from app.core.tenancy import legacy_scope
-
             if not await session.scalar(legacy_scope().with_for_update(read=True)):
                 raise _invalid("order_not_found", 404)
             order, tx = await self._locked(session, order_id)
@@ -371,6 +393,7 @@ class Payments:
             ids = (
                 await session.scalars(
                     select(TopupOrder.id).where(
+                        self._owned_orders(),
                         TopupOrder.status == "pending",
                         TopupOrder.channel == "mock",
                         TopupOrder.created_at < utcnow() - timedelta(minutes=1),

@@ -137,10 +137,30 @@ async def lock_key_writer(session):
 class Management:
     """Customer and key changes within the caller's transaction, shared by CLI and web."""
 
-    def __init__(self, session: AsyncSession, operator: str | None, *, web: bool = False):
+    def __init__(
+        self, session: AsyncSession, operator: str | None, *, owner: uuid.UUID, web: bool = False
+    ):
         self.session = session
         self.operator = operator
         self.web = web
+        if not owner:
+            raise NotFoundError("missing scope")
+        self.owner = owner
+        session.info["identity_scope"] = str(owner)
+
+    async def scope(self):
+        tenant = await self.session.get(tenancy.Tenant, self.owner, with_for_update={"read": True})
+        if tenant and self.owner == await tenancy.verified(self.session):
+            return None
+        models = await tenancy.rehearsal(self.session, tenant) if tenant else None
+        if models is None:
+            raise NotFoundError("business scope denied")
+        return {m.lower() for m in models}
+
+    @staticmethod
+    def check_models(grants, models):
+        if grants is not None and ("*" in models or not {m.lower() for m in models} <= grants):
+            raise ManagementConflict("customer_policy_conflict")
 
     def _audit(
         self, action: str, kind: str, target: uuid.UUID, details: dict | None = None
@@ -150,7 +170,12 @@ class Management:
             audit.record_audit(self.session, self.operator, action, kind, target, details)
 
     async def customer(self, customer_id: uuid.UUID) -> Customer:
-        customer = await self.session.get(Customer, customer_id, with_for_update=True)
+        await self.scope()
+        customer = await self.session.scalar(
+            select(Customer)
+            .where(Customer.id == customer_id, Customer.tenant_id == self.owner)
+            .with_for_update()
+        )
         if customer is None:
             raise NotFoundError(f"customer {customer_id} not found")
         return customer
@@ -163,11 +188,18 @@ class Management:
 
     async def editable_key(self, key_id: uuid.UUID) -> ApiKey:
         # Always lock customer before key so disablement and revocation cannot race an edit.
-        owner = await self.session.scalar(select(ApiKey.customer_id).where(ApiKey.id == key_id))
+        await self.scope()
+        owner = await self.session.scalar(
+            select(ApiKey.customer_id).where(ApiKey.id == key_id, ApiKey.tenant_id == self.owner)
+        )
         if owner is None:
             raise NotFoundError(f"key {key_id} not found")
         await self.active_customer(owner)
-        key = await self.session.get(ApiKey, key_id, with_for_update=True)
+        key = await self.session.scalar(
+            select(ApiKey)
+            .where(ApiKey.id == key_id, ApiKey.tenant_id == self.owner)
+            .with_for_update()
+        )
         if not key or key.customer_id != owner:
             raise NotFoundError(f"key {key_id} not found")
         if key.status == KEY_REVOKED:
@@ -176,9 +208,8 @@ class Management:
 
     async def create_customer(self, name: str) -> Customer:
         now = utcnow()
-        owner = await self.session.scalar(tenancy.legacy_scope().with_for_update(read=True))
-        if not owner:
-            raise ValueError("business scope denied")
+        await self.scope()
+        owner = self.owner
         customer = Customer(tenant_id=owner, name=name, status=CUSTOMER_ACTIVE, created_at=now)
         self.session.add(customer)
         await self.session.flush()
@@ -197,7 +228,9 @@ class Management:
             return
         customer.status = status
         if not enabled:
-            members = select(User.id).where(User.customer_id == customer_id)
+            members = select(User.id).where(
+                User.customer_id == customer_id, User.tenant_id == self.owner
+            )
             now = utcnow()
             await self.session.execute(
                 update(UserSession)
@@ -226,11 +259,14 @@ class Management:
     ) -> tuple[ApiKey, str]:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
         await self.active_customer(customer_id)
+        self.check_models(await self.scope(), allowed_models)
         policy = await self.session.get(CustomerPolicy, customer_id)
         if policy:
             count = await self.session.scalar(
                 select(func.count(ApiKey.id)).where(
-                    ApiKey.customer_id == customer_id, ApiKey.status == KEY_ACTIVE
+                    ApiKey.tenant_id == self.owner,
+                    ApiKey.customer_id == customer_id,
+                    ApiKey.status == KEY_ACTIVE,
                 )
             )
             if count >= policy.max_keys or not policy.permits(
@@ -239,6 +275,7 @@ class Management:
                 raise ManagementConflict("customer_policy_conflict")
         new = generate_key()
         key = ApiKey(
+            tenant_id=self.owner,
             customer_id=customer_id,
             name=name,
             key_prefix=new.prefix,
@@ -264,7 +301,18 @@ class Management:
         return key, new.plaintext
 
     async def revoke_key(self, key_id: uuid.UUID) -> None:
-        key = await self.session.get(ApiKey, key_id, with_for_update=True)
+        await self.scope()
+        cid = await self.session.scalar(
+            select(ApiKey.customer_id).where(ApiKey.id == key_id, ApiKey.tenant_id == self.owner)
+        )
+        if not cid:
+            raise NotFoundError("key not found")
+        await self.customer(cid)
+        key = await self.session.scalar(
+            select(ApiKey)
+            .where(ApiKey.id == key_id, ApiKey.tenant_id == self.owner)
+            .with_for_update()
+        )
         if key is None:
             raise NotFoundError(f"key {key_id} not found")
         if key.status != KEY_REVOKED:
@@ -280,6 +328,10 @@ class Management:
         concurrency_limit: int | None = None,
         allowed_models: list[str] | None = None,
     ) -> ApiKey:
+        if key.tenant_id != self.owner:
+            raise NotFoundError("key not found")
+        if allowed_models is not None:
+            self.check_models(await self.scope(), allowed_models)
         policy = await self.session.get(CustomerPolicy, key.customer_id)
         if policy and not policy.permits(
             allowed_models if allowed_models is not None else key.allowed_models,
@@ -305,16 +357,26 @@ class Management:
 
 
 class Repository:
-    def __init__(self, sessions: async_sessionmaker) -> None:
+    def __init__(
+        self, sessions: async_sessionmaker, *, management_owner: uuid.UUID | None = None
+    ) -> None:
         self._sessions = sessions
+        self._owner = management_owner or tenancy.binding()
 
     # --- auth (hot path: one query, no caching so revocation is immediate) ------------------
 
     async def find_principal(self, key_hash: str) -> Principal | None:
         stmt = (
             select(ApiKey, CustomerPolicy)
-            .join(Customer, Customer.id == ApiKey.customer_id)
-            .outerjoin(CustomerPolicy, CustomerPolicy.customer_id == Customer.id)
+            .join(
+                Customer,
+                (Customer.id == ApiKey.customer_id) & (Customer.tenant_id == ApiKey.tenant_id),
+            )
+            .outerjoin(
+                CustomerPolicy,
+                (CustomerPolicy.customer_id == Customer.id)
+                & (CustomerPolicy.tenant_id == Customer.tenant_id),
+            )
             .where(
                 ApiKey.key_hash == key_hash,
                 ApiKey.status == KEY_ACTIVE,
@@ -344,7 +406,10 @@ class Repository:
     async def is_key_usable(self, key_id: uuid.UUID) -> bool:
         stmt = (
             select(ApiKey.id)
-            .join(Customer, Customer.id == ApiKey.customer_id)
+            .join(
+                Customer,
+                (Customer.id == ApiKey.customer_id) & (Customer.tenant_id == ApiKey.tenant_id),
+            )
             .where(
                 ApiKey.id == key_id,
                 ApiKey.status == KEY_ACTIVE,
@@ -358,26 +423,35 @@ class Repository:
     async def touch_last_used(self, key_id: uuid.UUID, when: datetime | None = None) -> None:
         async with self._sessions.begin() as session:
             await session.execute(
-                update(ApiKey).where(ApiKey.id == key_id).values(last_used_at=when or utcnow())
+                update(ApiKey)
+                .where(
+                    ApiKey.id == key_id, ApiKey.tenant_id.in_(tenancy.legacy_scope(active=False))
+                )
+                .values(last_used_at=when or utcnow())
             )
 
     # --- management (gwctl) -----------------------------------------------------------------
 
     async def create_customer(self, name: str, *, operator: str | None = None) -> Customer:
         async with self._sessions.begin() as session:
-            changes = Management(session, operator)
+            changes = Management(session, operator, owner=self._owner)
             return await changes.create_customer(name)
 
     async def list_customers(self) -> Sequence[Customer]:
         async with self._sessions() as session:
-            stmt = select(Customer).order_by(Customer.created_at)
+            await Management(session, None, owner=self._owner).scope()
+            stmt = (
+                select(Customer)
+                .where(Customer.tenant_id == self._owner)
+                .order_by(Customer.created_at)
+            )
             return (await session.execute(stmt)).scalars().all()
 
     async def set_customer_status(
         self, customer_id: uuid.UUID, enabled: bool, *, operator: str | None = None
     ) -> None:
         async with self._sessions.begin() as session:
-            changes = Management(session, operator)
+            changes = Management(session, operator, owner=self._owner)
             return await changes.set_customer_status(customer_id, enabled)
 
     async def issue_key(
@@ -393,21 +467,22 @@ class Repository:
         """Create a key. Returns (row, plaintext); the plaintext is not kept anywhere."""
         async with self._sessions.begin() as session:
             await lock_key_writer(session)
-            changes = Management(session, operator)
+            changes = Management(session, operator, owner=self._owner)
             return await changes.issue_key(
                 customer_id, name, allowed_models, rpm_limit, concurrency_limit
             )
 
     async def list_keys(self, customer_id: uuid.UUID | None = None) -> Sequence[ApiKey]:
-        stmt = select(ApiKey).order_by(ApiKey.created_at)
+        stmt = select(ApiKey).where(ApiKey.tenant_id == self._owner).order_by(ApiKey.created_at)
         if customer_id is not None:
             stmt = stmt.where(ApiKey.customer_id == customer_id)
         async with self._sessions() as session:
+            await Management(session, None, owner=self._owner).scope()
             return (await session.execute(stmt)).scalars().all()
 
     async def revoke_key(self, key_id: uuid.UUID, *, operator: str | None = None) -> None:
         async with self._sessions.begin() as session:
-            changes = Management(session, operator)
+            changes = Management(session, operator, owner=self._owner)
             return await changes.revoke_key(key_id)
 
     async def update_key(
@@ -421,7 +496,7 @@ class Repository:
     ) -> ApiKey:
         async with self._sessions.begin() as session:
             await lock_key_writer(session)
-            changes = Management(session, operator)
+            changes = Management(session, operator, owner=self._owner)
             return await changes.update_key(
                 await changes.editable_key(key_id),
                 rpm_limit=rpm_limit,
@@ -519,6 +594,7 @@ class BalanceRepository:
                 update(CustomerBalance)
                 .where(
                     CustomerBalance.customer_id == customer_id,
+                    CustomerBalance.customer_id.in_(self._legacy_customers(session, active=True)),
                     CustomerBalance.balance_micro - CustomerBalance.reserved_micro >= amount_micro,
                 )
                 .values(
@@ -529,7 +605,14 @@ class BalanceRepository:
             )
             row = result.one_or_none()
             if row is None:
-                current = await session.get(CustomerBalance, customer_id)
+                current = await session.scalar(
+                    select(CustomerBalance).where(
+                        CustomerBalance.customer_id == customer_id,
+                        CustomerBalance.customer_id.in_(
+                            self._legacy_customers(session, active=True)
+                        ),
+                    )
+                )
                 available = (
                     0 if current is None else (current.balance_micro - current.reserved_micro)
                 )
@@ -553,10 +636,25 @@ class BalanceRepository:
             raise ValueError("charge must not be negative")
         try:
             async with self._sessions.begin() as session:
+                if (
+                    not tenancy.isolated(session.get_bind().engine.url)
+                    or usage_values.get("request_id") != request_id
+                    or usage_values.get("customer_id") != customer_id
+                    or not await session.scalar(
+                        self._original_hold(
+                            request_id, customer_id, usage_values.get("key_id")
+                        ).with_for_update(of=BalanceHold)
+                    )
+                ):
+                    raise ValueError("settlement scope mismatch")
                 now = utcnow()
                 closed = await session.execute(
                     update(BalanceHold)
-                    .where(BalanceHold.request_id == request_id, BalanceHold.status == HOLD_HELD)
+                    .where(
+                        BalanceHold.request_id == request_id,
+                        BalanceHold.status == HOLD_HELD,
+                        BalanceHold.customer_id == customer_id,
+                    )
                     .values(status=HOLD_SETTLED, closed_at=now)
                     .returning(BalanceHold.amount_micro)
                 )
@@ -580,27 +678,42 @@ class BalanceRepository:
                 session.add(UsageRecord(**usage_values))
         except IntegrityError:
             # A previous attempt may have committed (e.g. the connection dropped after COMMIT).
-            if await self._usage_record_exists(request_id):
+            if await self._usage_record_exists(request_id, customer_id, usage_values["key_id"]):
                 return SettleResult(0, None, already_settled=True)
             raise
         return SettleResult(charge_micro, balance_after)
+
+    @staticmethod
+    def _legacy_customers(session: AsyncSession, *, active: bool):
+        if not tenancy.isolated(session.get_bind().engine.url):
+            raise NotFoundError("business scope unavailable")
+        return select(Customer.id).where(
+            Customer.tenant_id.in_(tenancy.legacy_scope(active=active))
+        )
+
+    @staticmethod
+    def _original_hold(request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID):
+        return (
+            select(BalanceHold.request_id)
+            .join(Customer, Customer.id == BalanceHold.customer_id)
+            .join(ApiKey, ApiKey.customer_id == Customer.id)
+            .where(
+                BalanceHold.request_id == request_id,
+                Customer.id == customer_id,
+                ApiKey.id == key_id,
+                ApiKey.tenant_id == Customer.tenant_id,
+                Customer.tenant_id.in_(tenancy.legacy_scope(active=False)),
+            )
+        )
 
     async def recovery_owner(
         self, request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID
     ) -> bool:
         # Never use the current price, key status or tenant status to reinterpret a hold.
         async with self._sessions() as session:
-            match = (
-                select(BalanceHold.request_id)
-                .join(Customer, Customer.id == BalanceHold.customer_id)
-                .join(ApiKey, ApiKey.customer_id == Customer.id)
-                .where(
-                    BalanceHold.request_id == request_id,
-                    Customer.id == customer_id,
-                    ApiKey.id == key_id,
-                    Customer.tenant_id.in_(tenancy.legacy_scope(active=False)),
-                )
-            )
+            if not tenancy.isolated(session.get_bind().engine.url):
+                return False
+            match = self._original_hold(request_id, customer_id, key_id)
             if not await session.scalar(match):
                 return False
             previous = (
@@ -612,9 +725,16 @@ class BalanceRepository:
             ).one_or_none()
             return previous is None or tuple(previous) == (customer_id, key_id)
 
-    async def _usage_record_exists(self, request_id: str) -> bool:
+    async def _usage_record_exists(
+        self, request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID
+    ) -> bool:
         async with self._sessions() as session:
-            stmt = select(UsageRecord.id).where(UsageRecord.request_id == request_id)
+            stmt = select(UsageRecord.id).where(
+                UsageRecord.request_id == request_id,
+                UsageRecord.customer_id == customer_id,
+                UsageRecord.key_id == key_id,
+                UsageRecord.customer_id.in_(self._legacy_customers(session, active=False)),
+            )
             return (await session.execute(stmt)).first() is not None
 
     async def release_hold(self, request_id: str) -> int:
@@ -622,7 +742,11 @@ class BalanceRepository:
         async with self._sessions.begin() as session:
             result = await session.execute(
                 update(BalanceHold)
-                .where(BalanceHold.request_id == request_id, BalanceHold.status == HOLD_HELD)
+                .where(
+                    BalanceHold.request_id == request_id,
+                    BalanceHold.status == HOLD_HELD,
+                    BalanceHold.customer_id.in_(self._legacy_customers(session, active=False)),
+                )
                 .values(status=HOLD_RELEASED, closed_at=utcnow())
                 .returning(BalanceHold.customer_id, BalanceHold.amount_micro)
             )
@@ -637,6 +761,9 @@ class BalanceRepository:
         if created_before is not None:
             stmt = stmt.where(BalanceHold.created_at < created_before)
         async with self._sessions() as session:
+            stmt = stmt.where(
+                BalanceHold.customer_id.in_(self._legacy_customers(session, active=False))
+            )
             return (await session.execute(stmt.order_by(BalanceHold.created_at))).scalars().all()
 
     async def adjust(
@@ -680,7 +807,14 @@ class BalanceRepository:
             stmt = stmt.order_by(LedgerEntry.created_at, LedgerEntry.balance_after_micro)
             return (await session.execute(stmt)).scalars().all()
 
+    async def verify_legacy(self) -> list[BalanceMismatch]:
+        return await self._verify(full_inventory=False)
+
     async def verify(self) -> list[BalanceMismatch]:
+        """Explicit offline test inventory only; never exposed by tenant commands."""
+        return await self._verify(full_inventory=True)
+
+    async def _verify(self, *, full_inventory: bool) -> list[BalanceMismatch]:
         """balance == sum(ledger) and reserved == sum(held holds), for every customer."""
         ledger_sum = (
             select(LedgerEntry.customer_id, func.sum(LedgerEntry.amount_micro).label("total"))
@@ -705,6 +839,10 @@ class BalanceRepository:
             .outerjoin(held_sum, held_sum.c.customer_id == CustomerBalance.customer_id)
         )
         async with self._sessions() as session:
+            if not full_inventory:
+                stmt = stmt.where(
+                    CustomerBalance.customer_id.in_(self._legacy_customers(session, active=True))
+                )
             rows = (await session.execute(stmt)).all()
         return [
             BalanceMismatch(row[0], row[1], int(row[2]), row[3], int(row[4]))
@@ -733,6 +871,12 @@ async def post_manual(
     """Caller owns the transaction. Serialize CLI and web reversals on the balance row."""
     if not amount_micro or not -(2**63) <= amount_micro < 2**63:
         raise LedgerError("amount must not be zero or out of range")
+    if not await session.scalar(
+        select(Customer.id)
+        .where(Customer.id == customer_id, Customer.tenant_id.in_(tenancy.legacy_scope()))
+        .with_for_update(read=True)
+    ):
+        raise NotFoundError("customer not found")
     account = await session.get(CustomerBalance, customer_id, with_for_update=True)
     if account is None:
         raise NotFoundError(f"no balance account for customer {customer_id}")

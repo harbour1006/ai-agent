@@ -369,6 +369,7 @@ def test_policy_upgrade(db):
 
     config = _config(db.url)
     config.attributes["verify_mt_copy"] = self_mapping
+    config.attributes["verify_mt_b"] = self_mapping
     command.downgrade(config, "0008")
     try:
         issued = db.legacy_key()
@@ -386,6 +387,7 @@ def test_policy_upgrade(db):
         async with repo._sessions.begin() as session:
             session.add(
                 CustomerPolicy(
+                    tenant_id=SELF,
                     customer_id=issued.customer_id,
                     allowed_models=[MODEL],
                     rpm_limit=1,

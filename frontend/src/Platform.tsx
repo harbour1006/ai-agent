@@ -38,7 +38,9 @@ function Operation({ command: { action, tenant }, close }: { command: Command; c
       setResult(response)
       void cache.invalidateQueries({queryKey:['platform']})
     } catch (err) {
-      setError(err instanceof ApiError && err.status < 500 ? '提交被拒绝，请检查输入、账号可用性及租户版本。' : '结果尚未确认，请核对列表或使用相同内容重试。')
+      setError(err instanceof ApiError && err.status === 429 ? '邀请过于频繁，请稍后重试。'
+        : err instanceof ApiError && err.code === 'identity_unavailable' ? '该账号组合不可用，请核对后重试。'
+        : err instanceof ApiError && err.status < 500 ? '提交被拒绝，请检查输入、账号可用性及租户版本。' : '结果尚未确认，请核对列表或使用相同内容重试。')
     } finally {
       inFlight.current = false
       setBusy(false)
@@ -87,7 +89,7 @@ export default function Platform() {
       {totals.data && <p>共 {totals.data.total} 个租户 · 已启用 {totals.data.active} · 已停用 {totals.data.disabled}</p>}</div>
       <Button type="primary" icon={<PlusOutlined />} onClick={()=>setCommand({action:'create'})}>新建租户</Button>
     </div>
-    <Alert type="info" showIcon message="经营尚未开放。启用仅允许登录和人员管理，不开放模型调用与资金业务。" />
+    <Alert type="info" showIcon message="启用仅允许登录和人员管理。企业与 Key 管理需另行授权，演练不开放模型调用与资金业务。" />
     <div className={styles.filters}>
       <Input.Search placeholder="搜索租户代码或名称" allowClear onSearch={s=>{setSearch(s.trim());setPage(1)}} />
       <Select aria-label="租户状态" value={status} onChange={s=>{setStatus(s);setPage(1)}} options={[{value:'',label:'全部状态'},{value:'active',label:'已启用'},{value:'disabled',label:'已停用'}]} />
@@ -100,7 +102,7 @@ export default function Platform() {
         const enabled = t.status === 'active'
         function button(action:keyof typeof actions) {return <Button type="link" danger={action==='disable'} onClick={()=>setCommand({action,tenant:t})}>{actions[action]}</Button>}
         return <article key={t.id} className={styles.line}>
-          <div><h2>{t.name} {t.self_operated && <Tag>自营</Tag>}</h2><p>{t.code} · 修订 {t.revision}</p></div>
+          <div><h2>{t.name} {t.self_operated && <Tag>自营</Tag>}</h2><p>{t.code} · 修订 {t.revision}</p><p>租户 ID：{t.id}</p></div>
           <div><Tag color={enabled?'success':undefined}>{enabled?'已启用':'已停用'}</Tag> 首管{phases[t.first_admin]}</div>
           <div>{button('edit')}{enabled && t.first_admin!=='active' && button(t.first_admin==='none'?'invite':'resend')}{button(enabled?'disable':'enable')}</div>
         </article>

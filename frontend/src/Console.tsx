@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { User } from './api'
 import { Session, useRead, type Model, type Summary } from './consoleApi'
 import { Cash, KeyPicker, Read } from './ConsoleUI'
-import ConsoleKeys from './ConsoleKeys'
+import ConsoleKeys, {type KeySummary} from './ConsoleKeys'
 import { History, UsageRows } from './ConsoleUsage'
 import { Funds, Orders } from './ConsoleFunds'
 import s from './Console.module.css'
@@ -100,6 +100,26 @@ function Content({user}: {user: User}) {
         : pathname === '/console/orders' ? <Orders data={data} /> : pathname === '/console/api-keys' ? <ConsoleKeys data={data} /> : <Home data={data} />}</Read>}
   </div>
 }
+function Enterprise({user}: {user: User}) {
+  const {pathname} = useLocation()
+  const client = useQueryClient()
+  const query = useRead<KeySummary & {allowed_models: string[]}>('key-summary')
+  return <div className={s.stack}>
+    <div className={s.row}><div><h1>{pages[pathname]}</h1><p>{user.customer_name || user.customer_id}</p></div>
+      <Button icon={<ReloadOutlined />} onClick={() => void client.invalidateQueries({queryKey: ['console']})}>刷新</Button></div>
+    <Alert type="info" showIcon message="演练 Key 仅验证授权，暂不可调用。资金、订单和用量尚未开放。" />
+    <Read query={query}>{data => pathname === '/console/api-keys'
+      ? <ConsoleKeys data={data} grants={data.allowed_models ?? []} />
+      : <section className={s.card}><h2>企业授权</h2>
+        <p>企业 ID：{user.customer_id}</p>
+        <p>同企业账号共享 Key 和限额。当前有效 Key {data.active_keys} 把，自助管理已{data.self_service ? '开启' : '关闭'}。</p>
+        <Link to="/console/api-keys">查看企业 Key</Link></section>}
+    </Read>
+  </div>
+}
+
 export default function Console({user}: {user: User}) {
-  return user.role === 'customer' ? <Session.Provider value={user}><Content user={user} /></Session.Provider> : null
+  return user.role === 'customer' ? <Session.Provider value={user}>
+    {user.enterprise_open && !user.business_open ? <Enterprise user={user} /> : <Content user={user} />}
+  </Session.Provider> : null
 }

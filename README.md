@@ -1,24 +1,28 @@
-# 河北OPC Token平台（MT-A：租户主体与身份隔离）
+# 河北OPC Token平台（MT-B：企业与 Key 隔离演练）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **仅本机隔离验收，不得公网部署。** MT-A 是身份隔离，不是多租户经营上线。下列旧阶段命令为历史参考，不能照搬到 `0010` 或业务库。旧全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换。见[入口盘点、映射与恢复](docs/MT_A_ENTRIES.md)、[交接索引](docs/PROJECT_STATUS.md)、[MT-A 任务](MT-A-TASKS.md)。
 
-## MT-A 手动验收（WSL / Bash）
+MT-A 已验收（`e8c022f`，仓库迁移 `0010`）。后续按 D-070 分三批：**[MT-B](MT-B-TASKS.md) → MT-C+MT-D → MT-E+MT-F**。MT-B 已授权，目标版本 `0011` 待负责人验收。下面先沿用 MT-A 双凭证开通流程，再显式加载演练授权。**模型 ID 不是订购、价格或路由；A/B 的 Key 不可调用。** 参见[入口、23 表、迁移审批和 RLS 评估](docs/MT_B_ENTRIES.md)。
 
-使用三个终端、不同浏览器配置文件。先确认 18088/15173 空闲；若被占用，不接管旧进程，可在终端一改用 `PORTAL_ALT_PORTS=1`，同时将后端和前端端口分别替换为 18089/15174。以下默认使用 18088/15173。需已安装 uv、Node 及冻结依赖。
+## MT-B 手动验收（WSL / Bash）
+
+使用三个终端、不同浏览器配置文件。先确认 18088/15173 空闲；若被占用，不接管旧进程，可在终端一改用 `PORTAL_ALT_PORTS=1`，同时将后端和前端端口分别替换为 18089/15174。以下默认使用 18088/15173。准备 Python 3.12、uv、Node 和 pnpm 10.15.1。首次安装在根目录执行 `uv sync --frozen` 和 `(cd frontend && npx --yes pnpm@10.15.1 install --frozen-lockfile)`。只用全新的临时目录和本机假上游，不用已有演示库、真实配置、业务凭据或 `uvicorn app.main:app`。若只想快速检查企业/Key，可将下方 `manual` 改成 `seed`，直接用 `exercise-a`、`exercise-b` 和临时密码登录，模型为 `exercise-a-model`、`exercise-b-model`，跳到步骤 7。快速路径不替代首邀及撤权验收。
 
 **终端一，仓库根目录**：临时目录只用于本次验收。记录输出的目录路径给终端三，勿复制口令或凭据。自动初始化 `platform`（平台）和 `admin`（合成自营）两个不同账号；仅此临时夹具共用输入的演示密码，不要使用正式口令。
 
 ```bash
 (
   set -e
+  unset TEST_DATABASE_URL MT_REPLICA_URL MT_ISOLATED_TENANT_ID MT_B_TENANTS
+  export PORTAL_EXERCISE=manual UPSTREAM_API_KEY='' UPSTREAM_API_KEYS='{}' MOCK_PAYMENT_ENABLED=false
   export PORTAL_ALT_PORTS=0 DATABASE_URL='sqlite+aiosqlite:///:memory:' ALERT_WEBHOOK_URL='' RUN_LIVE_TESTS=0
   export PORTAL_TEST_DIR="$(mktemp -d)"
   printf '临时目录：%s\n' "$PORTAL_TEST_DIR"
   export E2E_MOCK_SECRET="$(uv run python -c 'import secrets; print(secrets.token_hex(32))')"
   read -rsp '本次临时口令（12～128字符）：' E2E_PASS; printf '\n'; export E2E_PASS
-  uv run python -m tests.portal_server
+  uv run --offline python -m tests.portal_server
 )
 ```
 
@@ -46,7 +50,60 @@ API_ORIGIN=http://127.0.0.1:18088 npx --yes pnpm@10.15.1 exec vite --host 127.0.
 
 4. 在邀请页填写首管激活码和新密码，激活后以 `north` 登录。仅应看到租户工作区、人员管理及账号安全，不应出现客户、资金、价格和报表。对 `south` 采用相同流程，替换命令中的租户、用户名、邮箱和确认文字。先测试重发：旧链接与旧码不能激活，重发需原接收人资料及新修订号。已完成激活不能再首邀。
 5. 北方管理员邀请运营和财务（普通邀请不需要首管码）。南方搜索不到北方人员，替换对象 ID 无法重置或停用；自营 `admin` 可访问原隔离演示业务，但看不到北方、南方或平台的身份审计。平台停用北方前检查影响数，停用后刷新北方页面应退出，其他主体不受影响。再启用北方，旧会话与未消费链接仍失效，已激活人员重新登录。
-6. 前后端分别 `Ctrl+C`，正常退出后临时数据库删除。此演示不表示真实库已迁移。若需盘点副本、处理无有效管理员或演练回退，先读[受控操作说明](docs/MT_A_ENTRIES.md)。不要在已有库直接执行升级或启动网关做盘点。
+6. **终端三**：在平台租户详情核实两个租户 UUID，不是企业、用户或自营 ID。PID 用终端一 `Manual exercise grants: SIGHUP PID` 输出的本人测试进程号，不是 uv 父进程。仅在本次独占目录中创建授权文件，已存在则先核查，不覆盖。
+
+```bash
+read -rp '终端一的临时目录：' folder
+read -rp '本人演示后端的 SIGHUP PID：' demo_pid
+read -rp 'north 租户 UUID：' north
+read -rp 'south 租户 UUID：' south
+(
+  set -eu
+  test -f "$folder/gateway_test.sqlite3" && test ! -L "$folder" || exit 1
+  [[ $demo_pid =~ ^[1-9][0-9]+$ ]] && ((demo_pid > 1)) || exit 1
+  python3 -I - "$folder" "$north" "$south" <<'PY'
+from pathlib import Path
+from uuid import UUID
+import json, sys
+folder, north, south = sys.argv[1:]
+a, b = str(UUID(north)), str(UUID(south))
+if a == b:
+    raise ValueError('需要两个不同的租户')
+with (Path(folder) / 'enterprise.json').open('x', encoding='utf-8') as f:
+    json.dump({a:['exercise-a-model'], b:['exercise-b-model']}, f)
+PY
+  kill -HUP "$demo_pid"
+)
+```
+
+7. **同名企业及权限**：退出重登。用不同浏览器配置文件分别登录北方、南方和 `admin`。记下自营首页企业/Key 数和余额。北方建 A1「同名企业」、A2「北方二企」，南方建 B1「同名企业」。按名称、UUID 搜索并翻页，各自只见本域，A1/B1 ID 不同。自营计数及余额不变。运营可管企业、企业账号与 Key，不可改策略；财务只看企业摘要，无 Key、策略或资金入口。平台不代操作。用已占用的用户名或邮箱邀请应只提示账号组合不可用，不能看到冲突字段或归属；15 分钟同一人 5 次冲突后限流。
+
+8. **多账号、共享名额与重放**：北方邀请 A1 两人、A2 一人，南方邀请 B1 一人，用不同的全局用户名、邮箱和独立浏览器接受链接。仅 A1 开启自助，选择 `exercise-a-model`，设企业 60 RPM、并发 5、有效 Key 上限 2。先由北方管理员签一把（限额不超过企业上限），再由 A1 第一人自签一把。第二人应能看到两条脱敏记录，第三把拒绝。吊销其中一把，剩余名额恢复；A2、B1 不受影响。签发明文仅首次显示，不要截图或粘贴进命令行、日志、历史记录。重复同一提交标识和相同请求体仅返回原 ID，改参数返回 409。
+
+9. **服务端拒绝检查**：在已登录 A、B、S 的浏览器分别访问同源 `/api/admin/customers`，将详情 `/api/admin/customers/<UUID>` 换为另一租户企业，返回 404。A/B 访问 `/api/admin/funds`、`/api/admin/audit`、`/api/admin/catalog` 均 403。企业账号访问 `/api/console/key-summary`、`/api/console/api-keys`，A2 替换成 A1 的 Key ID 查看详情应 404；A/B 企业的 `balance`、`orders`、`models` 拒绝而非伪造零值。跨域写、回滚、幂等和竞争由 `tests/test_mt_b.py` 覆盖。
+
+10. **调用边界**：下方只请求本机。先输入 A/B 新签发的有效演练 Key，两次应均 401，核对没有新用量、冻结或扣费。再用 `admin` 为有余额的演示企业签发允许 `deepseek-v4.1-flash` 的自营 Key，重新运行，应 200，核对 S 消费及冻结释放。备用端口改为 18089。脚本从终端隐藏读取，禁用代理和跳转，不打印响应正文。
+
+```bash
+uv run --offline python -I - <<'PY'
+import getpass, httpx
+secret = getpass.getpass('仅本次演练虚拟 Key：')
+with httpx.Client(base_url='http://127.0.0.1:18088', trust_env=False,
+                  headers={'Authorization': 'Bearer ' + secret}) as c:
+    print('模型列表', c.get('/v1/models').status_code)
+    print('非流式', c.post('/v1/chat/completions', json={
+        'model': 'deepseek-v4.1-flash', 'messages': [{'role':'user','content':'test'}],
+        'max_tokens': 50}).status_code)
+PY
+```
+
+11. **停用与缓存**：北方停用 A1，两名成员刷新退出，A2/B1 不退出。再启用 A1，旧会话、未消费链接和已吊销 Key 不复活。平台停用北方，南方、自营和平台不受影响。换账号、后退、刷新及慢响应完成后不应残留旧数据或明文。在桌面及 390px 各验一次。手动模式下，将本次新建的 `enterprise.json` 移至同目录未占用的备份名，向同一演示 PID 再发 SIGHUP；A/B 企业管理应重新拒绝。前端和后端分别 `Ctrl+C`，正常退出删除临时库，核对后自行处置临时目录。不要使用此流程恢复旧库。
+
+### MT-B 命令兼容与验证
+
+- 企业和 Key 命令改为 `uv run python scripts/gwctl.py --tenant <代码> customer list` 或 `... --tenant <代码> key list`，其余子命令参数不变。目标必须在该 CLI 进程获准范围内。受控本机 shell 须显式指定隔离库 `DATABASE_URL`，S 用已核验的 `MT_ISOLATED_TENANT_ID`，A/B 仅临时注入 `MT_B_TENANTS`（同上 UUID → 模型列表 JSON）。网页演示进程收到的 SIGHUP 不会自动授权独立 CLI。`user first-admin-code --tenant ...` 仍按原顺序。其他经营命令只限 S，不能切换 A/B。**演练变量不写进 `.env`**。
+- 当前迁移文件为 `0011`，非空 `0010` 必须先独立审批，`0009` 仍先过 MT-A；[操作契约与回退](docs/MT_B_ENTRIES.md)。真实库、真实支付和真实调用不在授权范围内。
+- 只跑专项可在根目录执行 `env -u TEST_DATABASE_URL -u MT_REPLICA_URL -u MT_B_TENANTS DATABASE_URL=sqlite+aiosqlite:///:memory: RUN_LIVE_TESTS=0 MOCK_PAYMENT_ENABLED=false ALERT_WEBHOOK_URL='' UPSTREAM_API_KEY='' UPSTREAM_API_KEYS='{}' uv run --offline pytest -q tests/test_mt_b*.py`。SQLite 不代替 PostgreSQL 专项。交付回归以[交接索引](docs/PROJECT_STATUS.md)为准。
 
 ## 以下为 8F 及更早版本历史操作参考
 

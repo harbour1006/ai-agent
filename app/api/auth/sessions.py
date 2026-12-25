@@ -67,7 +67,7 @@ async def active_user(
     db: AsyncSession, user_id: UUID, customer_id: UUID | None
 ) -> tuple[User | None, str | None]:
     # Same lock order as customer disablement: customer -> user -> sessions.
-    allowed, business = await tenancy.check_identity(db, user_id)
+    allowed, business, models = await tenancy.check_identity(db, user_id)
     if not allowed:
         return None, None
     customer_name = None
@@ -82,12 +82,36 @@ async def active_user(
     if customer_id and customer.tenant_id != user.tenant_id:
         return None, None
     user.business_open = business
+    user.rehearsal_models = models
+    user.enterprise_open = business or models is not None
     tenancy.audit_scope(db, user)
     return user, customer_name
 
 
 def unauthorized() -> GatewayError:
     return GatewayError(401, "请重新登录", "authentication_error", "session_invalid")
+
+
+# Exact route templates, not prefixes: adding a new child never grants access.
+ENTERPRISE = {
+    "/api/admin/customer-options",
+    "/api/admin/customers",
+    "/api/admin/customers/{customer_id}",
+    "/api/admin/customers/{customer_id}/disable",
+    "/api/admin/customers/{customer_id}/enable",
+    "/api/admin/customers/{customer_id}/access-policy",
+    "/api/admin/model-options",
+    "/api/admin/api-keys",
+    "/api/admin/api-keys/{key_id}",
+    "/api/admin/api-keys/{key_id}/revoke",
+}
+CONSOLE = {
+    "/api/console/workspace",
+    "/api/console/key-summary",
+    "/api/console/api-keys",
+    "/api/console/api-keys/{key_id}",
+    "/api/console/api-keys/{key_id}/revoke",
+}
 
 
 async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserSession, str | None]:
@@ -120,9 +144,13 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
     )
     if session is None:
         raise unauthorized()
-    # Only the adapted identity routes may run without the verified legacy binding.
+    # Non-legacy identities may only use exact identity or enterprise routes.
     route = request.scope.get("route")
     path = getattr(route, "path", request.url.path)
+    if path.startswith(("/api/admin/", "/api/console/")) and "tenant_id" in request.query_params:
+        raise GatewayError(400, "不接受身份覆盖参数", "invalid_request_error", "invalid_request")
+    if path.startswith("/api/console/") and not user.business_open and path not in CONSOLE:
+        raise GatewayError(403, "无权访问", "permission_error", "forbidden")
     if path.startswith("/api/admin/"):
         identity = path in {
             "/api/admin/workspace",
@@ -133,7 +161,11 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
             "/api/admin/users/{user_id}/disable",
             "/api/admin/users/{user_id}/enable",
         }
-        if user.role not in tenancy.STAFF or (not identity and not user.business_open):
+        if user.role not in tenancy.STAFF or (
+            not identity
+            and not user.business_open
+            and not (user.enterprise_open and path in ENTERPRISE)
+        ):
             raise GatewayError(403, "无权访问", "permission_error", "forbidden")
     session.last_active_at = now
     return user, session, name

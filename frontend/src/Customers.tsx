@@ -10,7 +10,7 @@ import s from './Customers.module.css'
 
 type Customer = {
   id: string; name: string; status: 'active' | 'disabled'; created_at: string
-  balance: string; reserved: string; available: string
+  balance?: string; reserved?: string; available?: string
 }
 type Usage = {
   from: string; to: string; as_of: string; timezone: string
@@ -80,6 +80,7 @@ function Create({ close, back }: { close: () => void; back: string }) {
 }
 
 function Directory({ user }: { user: User }) {
+  const business = user.business_open === true
   const [params, setParams] = useSearchParams()
   const q = params.get('q') || ''
   const status = params.get('status') || ''
@@ -100,7 +101,7 @@ function Directory({ user }: { user: User }) {
   }
   return <section className={layout.page}>
     <div className={layout.heading}>
-      <div><h1>客户管理</h1><p>按客户主体查看当前余额、服务状态与用量。</p></div>
+      <div><h1>客户管理</h1><p>{business ? '按客户主体查看当前余额、服务状态与用量。' : '仅显示本租户的客户。演练期间不开放资金、用量和模型调用。'}</p></div>
       {writable(user) && <Button type="primary" icon={<PlusOutlined />} onClick={() => update('create', '1')}>新建客户</Button>}
     </div>
     <div className={layout.panel}>
@@ -115,10 +116,10 @@ function Directory({ user }: { user: User }) {
         {!list.data.items.length ? <Empty className={layout.placeholder} image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={q || status ? '没有符合条件的客户' : '暂无客户'} /> : <div className={layout.scroll} tabIndex={0}>
           <table aria-label="客户列表" className={s.list}>
-            <thead><tr>{['客户名称 / ID', '状态', '余额（元）', '冻结（元）', '可用余额（元）', '创建时间'].map(title => <th key={title}>{title}</th>)}</tr></thead>
+            <thead><tr>{['客户名称 / ID', '状态', ...(business ? ['余额（元）', '冻结（元）', '可用余额（元）'] : []), '创建时间'].map(title => <th key={title}>{title}</th>)}</tr></thead>
             <tbody>{list.data.items.map(row => <tr key={row.id}>
               <td><Link to={`${path}/${row.id}`} state={{ back }}>{row.name}</Link><Identifier id={row.id} /></td>
-              <td><Status status={row.status} /></td><td>{row.balance}</td><td>{row.reserved}</td><td>{row.available}</td><td>{time(row.created_at)}</td>
+              <td><Status status={row.status} /></td>{business && <><td>{row.balance}</td><td>{row.reserved}</td><td>{row.available}</td></>}<td>{time(row.created_at)}</td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -131,7 +132,7 @@ function Directory({ user }: { user: User }) {
   </section>
 }
 
-function Service({ customer }: { customer: Customer }) {
+function Service({ customer, business }: { customer: Customer; business: boolean }) {
   const client = useQueryClient()
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -158,7 +159,7 @@ function Service({ customer }: { customer: Customer }) {
     <Modal open={confirm} title={`${label}客户服务？`} okText={`确认${label}`} cancelText="取消" okButtonProps={{ danger: active, disabled: failed }}
       confirmLoading={busy} maskClosable={false} closable={!busy} keyboard={!busy} cancelButtonProps={{ disabled: busy }} onOk={change} onCancel={() => setConfirm(false)}>
       <p className={s.subject}><strong>{customer.name}</strong><br />{customer.id}</p>
-      {active ? <p>该客户所有网页登录会话和未使用链接将失效，不能再登录或发起模型调用。排队中的请求将被拦截。不会删除余额或历史记录，也不会中断已在途的调用。</p>
+      {!business ? <p>停用将撤销该企业的会话和未使用链接。重新启用不会恢复旧凭证，也不会开放模型调用。</p> : active ? <p>该客户所有网页登录会话和未使用链接将失效，不能再登录或发起模型调用。排队中的请求将被拦截。不会删除余额或历史记录，也不会中断已在途的调用。</p>
         : <p>仅未吊销的 Key 恢复使用，仍受白名单、余额和限额约束。已吊销的 Key、旧会话、邀请和重置链接不会恢复。</p>}
       {failed && <Alert type="error" message="无法确认操作结果，请取消并刷新详情后核对。" />}
     </Modal>
@@ -187,12 +188,13 @@ function Summary({ data: u }: { data: Usage }) {
 }
 
 function Detail({ user, id }: { user: User; id: string }) {
+  const business = user.business_open === true
   const { state } = useLocation()
   const [range, setRange] = useState('')
   const [invalid, setInvalid] = useState(false)
   const prefix = ['operations', user.id, 'customer', id]
   const detail = useQuery({ queryKey: prefix, queryFn: () => api<Customer>(`${base}/${id}`), retry: false })
-  const usage = useQuery({ queryKey: [...prefix, 'usage', range], enabled: detail.isSuccess, retry: false,
+  const usage = useQuery({ queryKey: [...prefix, 'usage', range], enabled: business && detail.isSuccess, retry: false,
     queryFn: () => api<Usage>(`${base}/${id}/usage${range}`) })
   const row = detail.data
   return <section className={layout.page}>
@@ -200,7 +202,7 @@ function Detail({ user, id }: { user: User; id: string }) {
       <Link to={path + (state?.back ?? '')}><ArrowLeftOutlined /> 返回客户列表</Link>
       <Button icon={<ReloadOutlined />} loading={detail.isFetching || usage.isFetching} onClick={() => {
         void detail.refetch()
-        if (detail.isSuccess) void usage.refetch()
+        if (business && detail.isSuccess) void usage.refetch()
       }}>刷新</Button>
     </div>
     {detail.isError ? <Failure retry={() => void detail.refetch()} /> : !row ? <Spin /> : <>
@@ -209,17 +211,18 @@ function Detail({ user, id }: { user: User; id: string }) {
         <div className={layout.heading}>
           <div className={s.identity}><div className={s.title}><h1>{row.name}</h1><Status status={row.status} /></div>
             <Identifier id={row.id} /><p>创建于 {time(row.created_at)}（北京时间）</p></div>
-          <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>
-          {writable(user) && <Service key={row.status} customer={row} />}
+          {business && <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>}
+          {writable(user) && <Service key={row.status} customer={row} business={business} />}
         </div>
-        <dl className={s.balances}>
+        {business && <dl className={s.balances}>
           <div><dt>当前余额（元）</dt><dd>{row.balance}</dd></div>
           <div><dt>冻结（元）</dt><dd>{row.reserved}</dd></div>
           <div><dt>可用余额（元）</dt><dd>{row.available}</dd></div>
-        </dl>
+        </dl>}
+        {!business && <p>资金、用量与模型调用暂未开放。</p>}
       </section>
       {writable(user) && <AccessPolicy user={user} customer={row} />}
-      <section className={`${layout.panel} ${s.card}`}>
+      {business && <section className={`${layout.panel} ${s.card}`}>
         <div className={layout.heading}><h2>用量与消费</h2>
           <form key={range || usage.data ? 'ready' : 'loading'} className={s.range} onSubmit={event => {
             event.preventDefault()
@@ -238,7 +241,7 @@ function Detail({ user, id }: { user: User; id: string }) {
         </div>
         {invalid && <Alert type="warning" message="结束日期不能早于开始日期，最多查询 90 天。" />}
         {usage.isError ? <Failure retry={() => void usage.refetch()} /> : usage.isPending ? <Spin /> : <Summary data={usage.data} />}
-      </section>
+      </section>}
     </>}
   </section>
 }

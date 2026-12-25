@@ -244,19 +244,21 @@ class Db:
 
         async def add(repo):
             async with repo._sessions.begin() as session:
-                row = ApiKey(
-                    customer_id=cid,
-                    name="legacy",
-                    key_hash=k.key_hash,
-                    key_prefix=k.prefix,
-                    key_last4=k.last4,
-                    allowed_models=["*"],
-                    rpm_limit=10000,
-                    concurrency_limit=1000,
+                kid = uuid.uuid4()
+                await session.execute(
+                    insert(ApiKey.__table__).values(
+                        id=kid,
+                        customer_id=cid,
+                        name="legacy",
+                        key_hash=k.key_hash,
+                        key_prefix=k.prefix,
+                        key_last4=k.last4,
+                        allowed_models=["*"],
+                        rpm_limit=10000,
+                        concurrency_limit=1000,
+                    )
                 )
-                session.add(row)
-                await session.flush()
-                return IssuedKey(k.plaintext, row.id, cid)
+                return IssuedKey(k.plaintext, kid, cid)
 
         return self.run(add)
 

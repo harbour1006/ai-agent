@@ -87,6 +87,7 @@ def create_app(
         app.state.sessions = sessions
         app.state.web_origin = resolved.web_origin
         app.state.login_limiter = LoginLimiter()
+        app.state.invite_limiter = LoginLimiter()
         repo = Repository(sessions)
         async with httpx.AsyncClient(trust_env=not resolved.mock_payment_enabled) as client:
             alerter = Alerter(client, resolved.alert_webhook_url, resolved.alert_dedup_seconds)

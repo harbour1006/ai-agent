@@ -13,9 +13,9 @@ from app.api.admin import Manager, forbidden, missing, no_store
 from app.api.auth import current_user
 from app.core import overview
 from app.core.admin_operations import key_version
-from app.core.catalog import routes
 from app.core.keys import KEY_PREFIX
 from app.core.margin import utc
+from app.core.tenancy import grant_ids
 from app.db import admin_queries as queries
 from app.db.models import ApiKey, Customer, User
 
@@ -85,18 +85,31 @@ def key_item(key: ApiKey, customer_name: str, customer_status: str) -> dict:
 async def dashboard(request: Request, actor: Reader, interval: Range):
     async with request.app.state.sessions() as db:
         return await overview.overview(
-            db, interval, include_keys=actor.role in ("super_admin", "operator")
+            db,
+            interval,
+            owner=actor.tenant_id,
+            include_keys=actor.role in ("super_admin", "operator"),
         )
+
+
+def customer_view(actor, row):
+    if actor.business_open:
+        return overview.customer_item(*row)
+    item = row[0]
+    return dict(id=item.id, name=item.name, status=item.status, created_at=utc(item.created_at))
 
 
 @router.get("/customers")
 async def customers(request: Request, actor: Reader, params: Annotated[CustomerFilters, Query()]):
     async with request.app.state.sessions() as db:
         total, rows = await queries.page_rows(
-            db, queries.customers(), Customer, **params.model_dump()
+            db,
+            queries.customers(actor.tenant_id, funds=actor.business_open),
+            Customer,
+            **params.model_dump(),
         )
         return {
-            "items": [overview.customer_item(*row) for row in rows],
+            "items": [customer_view(actor, row) for row in rows],
             "total": total,
             "page": params.page,
             "page_size": params.page_size,
@@ -107,32 +120,49 @@ async def customers(request: Request, actor: Reader, params: Annotated[CustomerF
 async def customer(request: Request, actor: Reader, customer_id: UUID):
     async with request.app.state.sessions() as db:
         row = (
-            await db.execute(queries.customers().where(Customer.id == customer_id))
+            await db.execute(
+                queries.customers(actor.tenant_id, funds=actor.business_open).where(
+                    Customer.id == customer_id
+                )
+            )
         ).one_or_none()
         if row is None:
             raise missing()
-        return overview.customer_item(*row)
+        return customer_view(actor, row)
 
 
 @router.get("/customers/{customer_id}/usage")
 async def customer_usage(request: Request, actor: Reader, customer_id: UUID, interval: Range):
     async with request.app.state.sessions() as db:
-        if await db.scalar(select(Customer.id).where(Customer.id == customer_id)) is None:
+        if (
+            await db.scalar(
+                select(Customer.id).where(
+                    Customer.tenant_id == actor.tenant_id, Customer.id == customer_id
+                )
+            )
+            is None
+        ):
             raise missing()
         return await overview.summary(db, interval, customer_id=customer_id)
 
 
 @router.get("/model-options")
 async def models(request: Request, actor: Manager):
-    return {"models": [model.id for model in await routes(request)]}
+    return {"models": await grant_ids(actor, request)}
 
 
 @router.get("/api-keys")
 async def api_keys(request: Request, actor: Manager, params: Annotated[KeyFilters, Query()]):
     async with request.app.state.sessions() as db:
+        if params.customer_id and not await db.scalar(
+            select(Customer.id).where(
+                Customer.tenant_id == actor.tenant_id, Customer.id == params.customer_id
+            )
+        ):
+            raise missing()
         total, rows = await queries.page_rows(
             db,
-            queries.keys(params.customer_id),
+            queries.keys(actor.tenant_id, params.customer_id),
             ApiKey,
             **params.model_dump(exclude={"customer_id"}),
         )
@@ -147,6 +177,11 @@ async def api_keys(request: Request, actor: Manager, params: Annotated[KeyFilter
 @router.get("/api-keys/{key_id}/usage")
 async def key_usage(request: Request, actor: Manager, key_id: UUID, interval: Range):
     async with request.app.state.sessions() as db:
-        if await db.scalar(select(ApiKey.id).where(ApiKey.id == key_id)) is None:
+        if (
+            await db.scalar(
+                select(ApiKey.id).where(ApiKey.tenant_id == actor.tenant_id, ApiKey.id == key_id)
+            )
+            is None
+        ):
             raise missing()
         return await overview.summary(db, interval, key_id=key_id)

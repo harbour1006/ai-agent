@@ -2,10 +2,12 @@
 
 import hashlib
 import secrets
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from uuid import UUID, uuid4
 
 from sqlalchemy import select, text, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core import audit, tenancy
@@ -181,7 +183,10 @@ async def consume(
         if not tenant or tenant.status != "active":
             raise invalid_link()
         if subject.customer_id and (
-            tenant.id != await tenancy.verified(session)
+            (
+                tenant.id != await tenancy.verified(session)
+                and await tenancy.rehearsal(session, tenant) is None
+            )
             or not await active_customer(session, subject.customer_id, tenant.id)
         ):
             raise invalid_link()
@@ -224,3 +229,36 @@ async def consume(
             link.id,
             {"user_id": str(user.id), "purpose": purpose},
         )
+
+
+@asynccontextmanager
+async def new_identity(request, db, actor):
+    """Rate-limit uniqueness probes independently of sign-in. Keep failure audit only."""
+    limiter = request.app.state.invite_limiter
+    domain = str(actor.tenant_id or "platform")
+    account = str(actor.id)
+    retry = limiter.reserve(domain, account)
+    failure = None
+    if retry:
+        failure = GatewayError(
+            429,
+            "邀请尝试过多，请稍后再试",
+            "rate_limit_error",
+            "invite_rate_limited",
+            {"Retry-After": str(retry)},
+        )
+    else:
+        try:
+            async with db.begin_nested():
+                yield
+        except IntegrityError:
+            failure = GatewayError(
+                409, "账号组合不可用", "invalid_request_error", "identity_unavailable"
+            )
+        finally:
+            limiter.finish(domain, account, failed=failure is not None)
+    if failure:
+        # The caller must leave the outer transaction normally to retain this audit.
+        audit.record_audit(db, account, "invitation.denied", "user", actor.id, result="failure")
+        await db.commit()
+        raise failure

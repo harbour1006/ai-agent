@@ -69,6 +69,7 @@ function Editor({ user, row, customer, models, busy, save }: {
   user: User; row?: KeyRow; customer?: Customer; models: string[]; busy: boolean; save: (body: object) => void
 }) {
   const [form] = Form.useForm<Draft>()
+  const exercise = user.enterprise_open && !user.business_open
   const previous = row?.allowed_models ?? []
   const existingAll = previous.includes('*')
   const [all, setAll] = useState(existingAll)
@@ -78,6 +79,7 @@ function Editor({ user, row, customer, models, busy, save }: {
   const initial = unique(previous.filter(m => m !== '*').map(m => canonical.get(m.toLowerCase()) ?? m))
   const unavailable = initial.filter(m => !canonical.has(m.toLowerCase()))
   const submit = (draft: Draft) => {
+    if (all && exercise) return
     if (all && !existingAll && (user.role !== 'super_admin' || !confirmAll)) return
     const allowed_models = all ? ['*'] : unique(draft.allowed_models ?? [])
     const { rpm_limit, concurrency_limit } = draft
@@ -98,7 +100,7 @@ function Editor({ user, row, customer, models, busy, save }: {
         <Input autoComplete="off" maxLength={200} placeholder="例如：生产环境" />
       </Form.Item>
     </>}
-    {(user.role === 'super_admin' || existingAll) && <Checkbox checked={all} onChange={e => { setAll(e.target.checked); setConfirmAll(false) }}>
+    {!exercise && (user.role === 'super_admin' || existingAll) && <Checkbox checked={all} onChange={e => { setAll(e.target.checked); setConfirmAll(false) }}>
       {existingAll ? '保留' : '授予'}全部当前及未来模型（*）
     </Checkbox>}
     {all && !existingAll && <Alert type="warning" message="未来新增模型也将自动授权" description={
@@ -157,6 +159,7 @@ function KeyUsage({ userId, row }: { userId: string; row: KeyRow }) {
 }
 
 function Keys({ user }: { user: User }) {
+  const exercise = user.enterprise_open && !user.business_open
   const [params, setParams] = useSearchParams()
   const raw = params.get('customer_id') ?? ''
   const customerId = uuid.test(raw) ? raw : undefined
@@ -227,7 +230,7 @@ function Keys({ user }: { user: User }) {
     } finally { requestId.current = ''; setBusy(false) }
   }
   return <section className={s.page}>
-    <div className={s.heading}><div><h1>API Key 管理</h1><p>管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。</p></div>
+    <div className={s.heading}><div><h1>API Key 管理</h1><p>{exercise ? '演练 Key 仅验证授权，暂不可调用。' : '管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。'}</p></div>
       <Button type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={() => setAction({ kind: 'issue' })}>签发 Key</Button></div>
     {notice && <Alert type="warning" showIcon message={notice} closable onClose={() => setNotice('')} />}
     <div className={s.panel}>
@@ -252,7 +255,7 @@ function Keys({ user }: { user: User }) {
                   <span key={m} className={s.model}>{m}{options.data && !options.isError && !models.some(v => v.toLowerCase() === m.toLowerCase()) && '（不可用）'}</span>)}</div></td>
               <td>RPM {row.rpm_limit}<br />并发 {row.concurrency_limit}</td>
               <td className={s.times}>创建 {time(row.created_at)}<br />最近使用 {time(row.last_used_at)}<br />吊销 {time(row.revoked_at)}</td>
-              <td><Button type="link" onClick={() => setAction({ kind: 'usage', row })}>用量</Button>
+              <td>{!exercise && <Button type="link" onClick={() => setAction({ kind: 'usage', row })}>用量</Button>}
                 {row.status === 'active' && <><Button type="link" disabled={row.customer_status !== 'active'} onClick={() => setAction({ kind: 'edit', row })}>编辑</Button>
                   <Button type="link" danger onClick={() => setAction({ kind: 'revoke', row })}>吊销</Button></>}</td>
             </tr>)}</tbody></table>}
@@ -262,6 +265,7 @@ function Keys({ user }: { user: User }) {
     </div>
     {action && <Modal open title={{ issue: '签发 Key', edit: '编辑 Key', revoke: '吊销 Key', usage: 'Key 用量' }[action.kind]}
       onCancel={close} closable={!busy} keyboard={!busy} maskClosable={false} footer={null}>
+      {exercise && <Alert type="info" message="仅验证授权，暂不可调用。" />}
       {error && <Alert type="error" message={error} />}
       {action.kind === 'usage' ? <KeyUsage userId={user.id} row={action.row} /> : action.kind === 'revoke' ? <>
         <Subject row={action.row} /><Alert type="warning" showIcon message="吊销后立即拒绝新请求，且不可恢复。" />
@@ -271,7 +275,7 @@ function Keys({ user }: { user: User }) {
         action.kind === 'issue' && disabled ? <Alert type="warning" message="客户已停用，无法签发" /> :
         <Editor user={user} row={action.kind === 'edit' ? action.row : undefined} customer={customer.data} models={models} busy={busy} save={save} />}
     </Modal>}
-    {secret && <Secret value={secret} close={close} />}
+    {secret && <Secret exercise={exercise} value={secret} close={close} />}
   </section>
 }
 

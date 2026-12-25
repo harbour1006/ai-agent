@@ -18,7 +18,7 @@ from app.api.auth import current_user, require_csrf
 from app.api.auth.sessions import authenticated
 from app.api.topups import payment_url
 from app.config import DEFAULT_KEY_CONCURRENCY_LIMIT, DEFAULT_KEY_RPM_LIMIT
-from app.core import catalog
+from app.core import catalog, tenancy
 from app.core import console as views
 from app.core.admin_operations import AdminOperations
 from app.core.audit import record_audit
@@ -48,6 +48,7 @@ async def customer(request: Request):
         raise forbidden()
     if {"customer_id", "role", "operator", "permissions"} & set(request.query_params):
         raise GatewayError(400, "不接受身份覆盖参数", "invalid_request_error", "invalid_request")
+    request.state.enterprise_actor = user
     return user.customer_id
 
 
@@ -76,14 +77,26 @@ async def transaction(request, cid, *, directory=False):
     async with request.app.state.sessions.begin() as db:
         if db.get_bind().dialect.name == "sqlite":
             await lock_admin(db)
-        models = await catalog.routes(request, db) if directory else []
-        owner = await db.get(Customer, cid, with_for_update=True)
+        principal = request.state.enterprise_actor
+        await db.get(tenancy.Tenant, principal.tenant_id, with_for_update={"read": True})
+        models = (
+            await tenancy.grant_ids(principal, request, db)
+            if directory and principal.business_open
+            else []
+        )
+        owner = await db.scalar(
+            select(Customer)
+            .where(Customer.id == cid, Customer.tenant_id == principal.tenant_id)
+            .with_for_update()
+        )
         if not owner or owner.status != "active":
             raise forbidden()
         actor, _, _ = await authenticated(request, db)
-        if actor.role != "customer" or actor.customer_id != cid:
+        if actor.role != "customer" or actor.customer_id != cid or actor.id != principal.id:
             raise forbidden()
-        yield db, AdminOperations(db, actor, [m.id for m in models])
+        if directory and not actor.business_open:
+            models = await tenancy.grant_ids(actor, request, db)
+        yield db, AdminOperations(db, actor, models)
 
 
 def page(params, total, items):
@@ -116,7 +129,7 @@ async def overview(request: Request, cid: CID):
     async with request.app.state.sessions() as db:
         name = await db.scalar(select(Customer.name).where(Customer.id == cid))
         policy = await db.get(CustomerPolicy, cid)
-        keys = await active_keys(db, cid)
+        keys = await active_keys(db, cid, request.state.enterprise_actor.tenant_id)
         count = await db.scalar(
             select(func.count(UsageRecord.id)).where(
                 UsageRecord.customer_id == cid,
@@ -147,8 +160,10 @@ async def overview(request: Request, cid: CID):
         )
 
 
-async def own_key(db, cid, key_id, *, lock=False):
-    query = select(ApiKey).where(ApiKey.customer_id == cid, ApiKey.id == key_id)
+async def own_key(db, cid, key_id, tenant_id, *, lock=False):
+    query = select(ApiKey).where(
+        ApiKey.tenant_id == tenant_id, ApiKey.customer_id == cid, ApiKey.id == key_id
+    )
     key = await db.scalar(query.with_for_update() if lock else query)
     if not key:
         raise missing()
@@ -158,7 +173,11 @@ async def own_key(db, cid, key_id, *, lock=False):
 @router.get("/models")
 async def models(request: Request, cid: CID, key_id: UUID | None = None):
     async with request.app.state.sessions() as db:
-        keys = [await own_key(db, cid, key_id)] if key_id else await active_keys(db, cid)
+        keys = (
+            [await own_key(db, cid, key_id, request.state.enterprise_actor.tenant_id)]
+            if key_id
+            else await active_keys(db, cid, request.state.enterprise_actor.tenant_id)
+        )
         policy = await db.get(CustomerPolicy, cid)
     return {"items": views.model_views(await catalog.routes(request), policy, keys, bool(key_id))}
 
@@ -172,11 +191,36 @@ class KeyList(History):
     status: Literal["active", "revoked"] | None = None
 
 
+@router.get("/key-summary")
+async def key_summary(request: Request, cid: CID):
+    actor = request.state.enterprise_actor
+    async with request.app.state.sessions() as db:
+        policy = await db.scalar(
+            select(CustomerPolicy).where(
+                CustomerPolicy.customer_id == cid, CustomerPolicy.tenant_id == actor.tenant_id
+            )
+        )
+        total = len(await active_keys(db, cid, request.state.enterprise_actor.tenant_id))
+        allowed = {m.lower() for m in policy.allowed_models} if policy else set()
+        models = await tenancy.grant_ids(actor, request, db)
+        return dict(
+            self_service=bool(policy and policy.self_service),
+            active_keys=total,
+            max_keys=policy.max_keys if policy else None,
+            rpm_limit=policy.rpm_limit if policy else None,
+            concurrency_limit=policy.concurrency_limit if policy else None,
+            remaining_keys=max(0, policy.max_keys - total) if policy else None,
+            allowed_models=[m for m in models if m.lower() in allowed],
+        )
+
+
 @router.get("/api-keys")
 async def keys(request: Request, cid: CID, params: Annotated[KeyList, Query()]):
     query = (
         select(ApiKey)
-        .where(ApiKey.customer_id == cid)
+        .where(
+            ApiKey.customer_id == cid, ApiKey.tenant_id == request.state.enterprise_actor.tenant_id
+        )
         .order_by(ApiKey.created_at.desc(), ApiKey.id)
     )
     if params.status:
@@ -189,15 +233,21 @@ async def keys(request: Request, cid: CID, params: Annotated[KeyList, Query()]):
 @router.get("/api-keys/{key_id}")
 async def key_detail(request: Request, cid: CID, key_id: UUID):
     async with request.app.state.sessions() as db:
-        return views.key_view(await own_key(db, cid, key_id))
+        return views.key_view(
+            await own_key(db, cid, key_id, request.state.enterprise_actor.tenant_id)
+        )
 
 
 class Issue(NewCustomer):
     allowed_models: list[str] = Field(min_length=1)
 
 
-async def writable(db, cid):
-    policy = await db.get(CustomerPolicy, cid)
+async def writable(db, cid, owner):
+    policy = await db.scalar(
+        select(CustomerPolicy).where(
+            CustomerPolicy.customer_id == cid, CustomerPolicy.tenant_id == owner
+        )
+    )
     if not policy or not policy.self_service:
         raise forbidden()
     return policy
@@ -206,7 +256,7 @@ async def writable(db, cid):
 @router.post("/api-keys")
 async def issue(request: Request, cid: CID, body: Issue):
     async with transaction(request, cid, directory=True) as (db, ops):
-        policy = await writable(db, cid)
+        policy = await writable(db, cid, ops.actor.tenant_id)
         names = list(dict.fromkeys(m.lower() for m in body.allowed_models))
         record = await ops._submission(
             "console.issue",
@@ -214,7 +264,7 @@ async def issue(request: Request, cid: CID, body: Issue):
             {"customer": str(cid), "name": body.name, "models": sorted(names)},
         )
         if record.resource_id:
-            key = await own_key(db, cid, record.resource_id)
+            key = await own_key(db, cid, record.resource_id, ops.actor.tenant_id)
             return dict(id=key.id, plaintext=None, replayed=True)
         if "*" in names or not set(names) <= {m.lower() for m in policy.allowed_models}:
             raise forbidden()
@@ -234,8 +284,8 @@ async def issue(request: Request, cid: CID, body: Issue):
 @router.post("/api-keys/{key_id}/revoke")
 async def revoke(request: Request, cid: CID, key_id: UUID, body: Confirmation):
     async with transaction(request, cid) as (db, ops):
-        key = await own_key(db, cid, key_id, lock=True)
-        await writable(db, cid)
+        key = await own_key(db, cid, key_id, ops.actor.tenant_id, lock=True)
+        await writable(db, cid, ops.actor.tenant_id)
         record = await ops._submission(
             "console.revoke", _token(request), {"customer": str(cid), "key": str(key_id)}
         )
@@ -292,7 +342,7 @@ async def usage(request: Request, cid: CID, params: Annotated[UsageFilters, Quer
             query = query.where(field == value)
     async with request.app.state.sessions() as db:
         if params.key_id:
-            await own_key(db, cid, params.key_id)
+            await own_key(db, cid, params.key_id, request.state.enterprise_actor.tenant_id)
         total, rows = await fetch(db, query, params)
         completed = await db.scalar(
             select(func.count()).select_from(

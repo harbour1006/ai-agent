@@ -4,10 +4,11 @@ import hashlib
 import json
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import GatewayError
-from app.db.models import AdminIdempotencyRecord, ApiKey, User
+from app.db.models import AdminIdempotencyRecord, ApiKey, Customer, User
 from app.db.repo import Management, key_settings
 
 
@@ -29,19 +30,52 @@ class AdminOperations:
         self.db = db
         self.actor = actor
         self.models = {model.lower(): model for model in model_ids}
-        self.changes = Management(db, str(actor.id), web=True)
+        self.changes = Management(db, str(actor.id), owner=actor.tenant_id, web=True)
 
     async def _submission(self, action: str, token: str, payload: dict) -> AdminIdempotencyRecord:
         # The actor row lock serializes all sessions of this actor. The composite PK is
         # a second safeguard; the record is only added alongside a successful operation.
         digest = hashlib.sha256(token.encode()).hexdigest()
         existing = await self.db.get(AdminIdempotencyRecord, (self.actor.id, action, digest))
-        payload_digest = _digest(payload)
+        if not self.actor.tenant_id:
+            raise GatewayError(403, "无权执行此操作", "permission_error", "forbidden")
+        payload_digest = _digest({"tenant": str(self.actor.tenant_id), "payload": payload})
         if existing:
-            if existing.payload_digest != payload_digest:
+            if existing.payload_digest != payload_digest and not (
+                self.actor.business_open and existing.payload_digest == _digest(payload)
+            ):
                 raise GatewayError(
                     409, "提交标识已用于其他参数", "invalid_request_error", "idempotency_conflict"
                 )
+            target = existing.resource_id
+            if action in ("customer.create", "policy.save"):
+                query = select(Customer.id).where(
+                    Customer.id == target, Customer.tenant_id == self.actor.tenant_id
+                )
+                if action == "policy.save" and str(target) != payload["customer"]:
+                    raise GatewayError(
+                        409, "回执不一致", "invalid_request_error", "receipt_conflict"
+                    )
+            elif action in ("key.issue", "console.issue", "console.revoke"):
+                cid = UUID(payload["customer_id"] if action == "key.issue" else payload["customer"])
+                query = select(ApiKey.id).where(
+                    ApiKey.id == target,
+                    ApiKey.tenant_id == self.actor.tenant_id,
+                    ApiKey.customer_id == cid,
+                )
+                if (
+                    self.actor.customer_id
+                    and self.actor.customer_id != cid
+                    or action == "console.revoke"
+                    and str(target) != payload["key"]
+                ):
+                    raise GatewayError(
+                        409, "回执不一致", "invalid_request_error", "receipt_conflict"
+                    )
+            else:
+                return existing
+            if not await self.db.scalar(query):
+                raise GatewayError(409, "回执不一致", "invalid_request_error", "receipt_conflict")
             return existing
         return AdminIdempotencyRecord(
             actor_id=self.actor.id,
@@ -62,7 +96,9 @@ class AdminOperations:
     def _allowed(self, requested: list[str], current: list[str]) -> list[str]:
         ids = dict.fromkeys(model.lower() for model in requested)
         if "*" in ids:
-            if self.actor.role != "super_admin" and "*" not in current:
+            if not self.actor.business_open or (
+                self.actor.role != "super_admin" and "*" not in current
+            ):
                 raise GatewayError(
                     403, "仅超级管理员可授予全部模型", "permission_error", "forbidden"
                 )
@@ -72,7 +108,11 @@ class AdminOperations:
                 )
             return ["*"]
         # Explicit legacy IDs can be kept or removed but cannot be newly added.
-        known = {model.lower(): model for model in current} | self.models
+        known = (
+            {model.lower(): model for model in current} | self.models
+            if self.actor.business_open
+            else self.models
+        )
         if not ids.keys() <= known.keys():
             raise GatewayError(400, "包含未配置的模型", "invalid_request_error", "invalid_models")
         return [known[model] for model in ids]
@@ -93,6 +133,12 @@ class AdminOperations:
             "rpm_limit": rpm_limit,
             "concurrency_limit": concurrency_limit,
         }
+        if not await self.db.scalar(
+            select(Customer.id).where(
+                Customer.tenant_id == self.actor.tenant_id, Customer.id == customer_id
+            )
+        ):
+            raise GatewayError(404, "对象不存在", "invalid_request_error", "not_found")
         record = await self._submission("key.issue", token, payload)
         if record.resource_id:
             return {"id": record.resource_id, "plaintext": None, "replayed": True}

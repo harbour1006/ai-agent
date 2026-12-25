@@ -79,7 +79,20 @@ def _operator(value: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gwctl", description="Model gateway management")
+    parser.add_argument("--tenant", dest="target_tenant", help="approved enterprise scope (code)")
     groups = parser.add_subparsers(dest="group", required=True)
+
+    for name in ("mt-b-preflight", "mt-b-apply"):
+        stage = groups.add_parser(name)
+        stage.add_argument("--environment", choices=("test", "rehearsal"), required=True)
+        stage.add_argument("--journal", type=Path, required=True)
+        if name == "mt-b-apply":
+            stage.add_argument("--manifest", type=Path, required=True)
+            stage.add_argument("--approved-digest", required=True)
+            stage.add_argument("--operator", type=_operator, required=True)
+            stage.add_argument("--apply", action="store_true", required=True)
+        else:
+            stage.add_argument("--dry-run", action="store_true", required=True)
 
     mapping = groups.add_parser("mt-apply")
     mapping.add_argument("--environment", choices=("test", "rehearsal"), required=True)
@@ -276,7 +289,7 @@ async def run_balance(args: argparse.Namespace, balances: BalanceRepository) -> 
             entry = await balances.adjust(args.customer, amount, args.reason, args.operator)
             print(_entry_line(entry))
         case ("balance", "verify"):
-            mismatches = await balances.verify()
+            mismatches = await balances.verify_legacy()
             for m in mismatches:
                 print(
                     f"MISMATCH customer={m.customer_id}  balance={m.balance_micro} "
@@ -414,6 +427,10 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
 
 async def main_async(argv: list[str] | None = None, database_url: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.group in ("mt-b-apply", "mt-b-preflight"):
+        from scripts.mt_enterprise import execute
+
+        return await execute(args, database_url)
     if args.group == "mt-apply":
         from scripts.mt_apply import apply_copy
 
@@ -422,22 +439,46 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
         from scripts.mt_preflight import run_preflight
 
         return await run_preflight(args, database_url)
+    if args.target_tenant and args.group in ("topup", "payments", "user"):
+        print("该命令不支持全局 --tenant", file=sys.stderr)
+        return 1
     if args.group in ("topup", "payments"):
         return await run_payments(args, database_url)
     url = database_url or DatabaseSettings().database_url.get_secret_value()  # type: ignore[call-arg]
+    owner = None
+    rehearsal = False
     if args.group != "user":
+        from sqlalchemy import select
         from sqlalchemy.engine import make_url
 
-        from app.core.tenancy import binding, isolated, verified
+        from app.core import tenancy
+        from app.db.models import Customer, Tenant
 
-        if binding() is None or not isolated(make_url(url)):
-            print("缺少隔离经营绑定，请核验本机副本", file=sys.stderr)
+        enterprise = args.group in ("customer", "key")
+        if not tenancy.isolated(make_url(url)) or (enterprise and not args.target_tenant):
+            print("缺少隔离经营绑定或 --tenant", file=sys.stderr)
             return 1
         check = create_engine(url)
         try:
             async with create_session_factory(check)() as db:
-                if not await verified(db):
-                    print("经营范围未核验或已停用", file=sys.stderr)
+                owner = await tenancy.verified(db)
+                if args.target_tenant:
+                    tenant = await db.scalar(
+                        select(Tenant).where(Tenant.code == args.target_tenant)
+                    )
+                    if tenant and enterprise and await tenancy.rehearsal(db, tenant) is not None:
+                        owner = tenant.id
+                        rehearsal = True
+                    elif not tenant or tenant.id != owner:
+                        owner = None
+                cid = getattr(args, "customer", None)
+                if not owner or (
+                    cid
+                    and not await db.scalar(
+                        select(Customer.id).where(Customer.id == cid, Customer.tenant_id == owner)
+                    )
+                ):
+                    print("经营范围未核验、已停用或对象不存在", file=sys.stderr)
                     return 1
         finally:
             await check.dispose()
@@ -448,6 +489,10 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
     engine = create_engine(url)
     sessions = create_session_factory(engine)
     try:
+        if rehearsal:
+            if args.group == "key":
+                print("仅验证授权，暂不可调用", file=sys.stderr)
+            return await run(args, Repository(sessions, management_owner=owner))
         if args.group == "key" and args.action in ("issue", "update") and args.models:
             config = OperationsSettings(database_url=url)
             if config.model_config_source == "database":
@@ -463,7 +508,7 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
                     except ValueError:
                         raise ValueError("model configuration unavailable") from None
                     known = {m.normalized for c, _, m, _, _ in rows if m.published and c.enabled}
-                    changes = Management(db, args.operator)
+                    changes = Management(db, args.operator, owner=owner)
                     if args.action == "update":
                         key = await changes.editable_key(args.key_id)
                         known.update(x.lower() for x in key.allowed_models)
@@ -548,7 +593,7 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
             return 0
         if args.group in ("balance", "ledger"):
             return await run_balance(args, BalanceRepository(sessions))
-        return await run(args, Repository(sessions))
+        return await run(args, Repository(sessions, management_owner=owner))
     except (NotFoundError, ValueError, OverflowError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

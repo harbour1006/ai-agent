@@ -11,9 +11,9 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.admin import missing, no_store, write
 from app.core.admin_operations import AdminOperations
-from app.core.catalog import routes
 from app.core.errors import GatewayError
 from app.core.keys import KEY_PREFIX
+from app.core.tenancy import grant_ids
 from app.db.repo import ManagementConflict, NotFoundError
 
 router = APIRouter(prefix="/api/admin", dependencies=[Depends(no_store)])
@@ -71,11 +71,11 @@ async def _operation(request: Request):
     try:
         async with write(request) as (db, actor):
             models = (
-                await routes(request, db)
+                await grant_ids(actor, request, db)
                 if request.url.path.endswith("/api-keys") or request.method == "PATCH"
                 else []
             )
-            yield AdminOperations(db, actor, [model.id for model in models])
+            yield AdminOperations(db, actor, models)
     except NotFoundError:
         raise missing() from None
     except ManagementConflict as exc:

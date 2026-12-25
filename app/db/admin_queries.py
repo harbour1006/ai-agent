@@ -8,6 +8,7 @@ from sqlalchemy import Date, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
+from app.core.tenancy import legacy_scope
 from app.db.models import (
     CUSTOMER_ACTIVE,
     KEY_ACTIVE,
@@ -24,19 +25,35 @@ from app.db.models import (
 )
 
 
-def customers():
+def legacy_enterprises():
+    return select(Customer.id).where(Customer.tenant_id.in_(legacy_scope()))
+
+
+def customers(owner: UUID, *, funds: bool = True):
+    if not owner:
+        raise ValueError("missing scope")
+    if not funds:
+        return (
+            select(Customer)
+            .where(Customer.tenant_id == owner)
+            .order_by(Customer.created_at.desc(), Customer.id)
+        )
     return (
         select(Customer, CustomerBalance)
         .outerjoin(CustomerBalance)
+        .where(Customer.tenant_id == owner)
         .order_by(Customer.created_at.desc(), Customer.id)
     )
 
 
-def keys(customer_id: UUID | None):
+def keys(owner: UUID, customer_id: UUID | None):
     query = (
         select(ApiKey, Customer.name, Customer.status)
         .options(defer(ApiKey.key_hash, raiseload=True))
-        .join(Customer)
+        .join(
+            Customer, (Customer.id == ApiKey.customer_id) & (Customer.tenant_id == ApiKey.tenant_id)
+        )
+        .where(Customer.tenant_id == owner)
         .order_by(ApiKey.created_at.desc(), ApiKey.id)
     )
     if customer_id is not None:
@@ -59,10 +76,14 @@ async def page_rows(
     return total, rows.all()
 
 
-async def inventory(db: AsyncSession, include_keys: bool) -> dict:
+async def inventory(db: AsyncSession, owner: UUID, include_keys: bool) -> dict:
     count = func.count()
     total, enabled = (
-        await db.execute(select(count, count.filter(Customer.status == CUSTOMER_ACTIVE)))
+        await db.execute(
+            select(count, count.filter(Customer.status == CUSTOMER_ACTIVE)).where(
+                Customer.tenant_id == owner
+            )
+        )
     ).one()
     result = {"customer_count": total, "enabled_customers": enabled}
     if include_keys:
@@ -71,7 +92,7 @@ async def inventory(db: AsyncSession, include_keys: bool) -> dict:
                 select(
                     count.filter(ApiKey.status == KEY_ACTIVE),
                     count.filter(ApiKey.status == KEY_REVOKED),
-                )
+                ).where(ApiKey.tenant_id == owner)
             )
         ).one()
         result.update(key_count=active, revoked_key_count=revoked)
@@ -100,7 +121,7 @@ async def daily_usage(
             func.sum(u.cached_tokens).label("cached_tokens"),
             func.coalesce(func.sum(u.reasoning_tokens), 0).label("reasoning_tokens"),
         )
-        .where(u.started_at >= start, u.started_at < end)
+        .where(u.customer_id.in_(legacy_enterprises()), u.started_at >= start, u.started_at < end)
         .group_by(day)
     )
     if customer_id is not None:
@@ -114,7 +135,10 @@ async def active_customers(db: AsyncSession, start: datetime, end: datetime):
     u = UsageRecord
     return await db.scalar(
         select(func.count(u.customer_id.distinct())).where(
-            u.started_at >= start, u.started_at < end, u.outcome == "completed"
+            u.customer_id.in_(legacy_enterprises()),
+            u.started_at >= start,
+            u.started_at < end,
+            u.outcome == "completed",
         )
     )
 
@@ -133,7 +157,12 @@ async def consumption(db: AsyncSession, start: datetime, end: datetime, customer
             original,
             and_(entry.reverses_entry_id == original.id, original.customer_id == entry.customer_id),
         )
-        .where(entry.created_at >= start, entry.created_at < end, charge | reversal)
+        .where(
+            entry.customer_id.in_(legacy_enterprises()),
+            entry.created_at >= start,
+            entry.created_at < end,
+            charge | reversal,
+        )
     )
     if customer_id is not None:
         query = query.where(entry.customer_id == customer_id)

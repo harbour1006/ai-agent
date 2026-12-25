@@ -11,8 +11,8 @@ from app.api.admin import Manager, forbidden, missing, no_store, write
 from app.api.admin.writes import Empty, Limit, NewCustomer, _token
 from app.core.admin_operations import AdminOperations
 from app.core.audit import record_audit
-from app.core.catalog import routes
 from app.core.errors import GatewayError
+from app.core.tenancy import grant_ids
 from app.db.models import KEY_ACTIVE, ApiKey, Customer, CustomerPolicy
 from app.db.repo import key_settings
 
@@ -61,11 +61,15 @@ class PolicyChange(Confirmation):
         return NewCustomer.safe_name(value)
 
 
-async def active_keys(db, cid):
+async def active_keys(db, cid, tenant_id):
     return (
         await db.scalars(
             select(ApiKey)
-            .where(ApiKey.customer_id == cid, ApiKey.status == KEY_ACTIVE)
+            .where(
+                ApiKey.tenant_id == tenant_id,
+                ApiKey.customer_id == cid,
+                ApiKey.status == KEY_ACTIVE,
+            )
             .order_by(ApiKey.created_at, ApiKey.id)
         )
     ).all()
@@ -88,12 +92,21 @@ def settings(policy):
 
 @router.get("/{customer_id}/access-policy")
 async def read_policy(request: Request, actor: Manager, customer_id: UUID):
-    available_models = [m.id for m in await routes(request)]
+    available_models = await grant_ids(actor, request)
     async with request.app.state.sessions() as db:
-        if not await db.get(Customer, customer_id):
+        if not await db.scalar(
+            select(Customer.id).where(
+                Customer.id == customer_id, Customer.tenant_id == actor.tenant_id
+            )
+        ):
             raise missing()
-        policy = await db.get(CustomerPolicy, customer_id)
-        keys = await active_keys(db, customer_id)
+        policy = await db.scalar(
+            select(CustomerPolicy).where(
+                CustomerPolicy.tenant_id == actor.tenant_id,
+                CustomerPolicy.customer_id == customer_id,
+            )
+        )
+        keys = await active_keys(db, customer_id, actor.tenant_id)
         return dict(
             configured=policy is not None,
             **settings(policy),
@@ -108,35 +121,54 @@ async def update_policy(request: Request, customer_id: UUID, body: PolicyChange)
     async with write(request) as (db, actor):
         if actor.role != "super_admin":
             raise forbidden()
+        if not await db.scalar(
+            select(Customer.id).where(
+                Customer.id == customer_id, Customer.tenant_id == actor.tenant_id
+            )
+        ):
+            raise missing()
         record = await AdminOperations(db, actor, [])._submission(
             "policy.save", _token(request), dict(customer=str(customer_id), **body.model_dump())
         )
         if record.resource_id:
             return {"replayed": True, "revision": body.revision + 1}
         # Same catalogue -> customer lock order as administration and CLI Key issuance.
-        available = {m.id.lower(): m.id for m in await routes(request, db)}
-        customer = await db.get(Customer, customer_id, with_for_update=True)
+        available = {m.lower(): m for m in await grant_ids(actor, request, db)}
+        customer = await db.scalar(
+            select(Customer)
+            .where(Customer.id == customer_id, Customer.tenant_id == actor.tenant_id)
+            .with_for_update()
+        )
         if not customer:
             raise missing()
         if customer.status != "active":
             raise conflict("客户已停用")
-        policy = await db.get(CustomerPolicy, customer_id)
+        policy = await db.scalar(
+            select(CustomerPolicy).where(
+                CustomerPolicy.tenant_id == actor.tenant_id,
+                CustomerPolicy.customer_id == customer_id,
+            )
+        )
         before = settings(policy)
         if body.revision != before["revision"]:
             raise conflict()
-        known = {m.lower(): m for m in before["allowed_models"]} | available
+        known = (
+            {m.lower(): m for m in before["allowed_models"]} | available
+            if actor.business_open
+            else available
+        )
         ids = list(dict.fromkeys(m.lower() for m in body.allowed_models))
         if "*" in ids or any(m not in known for m in ids):
             raise conflict("不能授权未上架或未知模型")
         if not policy:
-            policy = CustomerPolicy(customer_id=customer_id)
+            policy = CustomerPolicy(tenant_id=actor.tenant_id, customer_id=customer_id)
         policy.allowed_models = [known[m] for m in ids]
         policy.revision = body.revision + 1
         policy.self_service = body.self_service
         policy.rpm_limit = body.rpm_limit
         policy.concurrency_limit = body.concurrency_limit
         policy.max_keys = body.max_keys
-        keys = await active_keys(db, customer_id)
+        keys = await active_keys(db, customer_id, actor.tenant_id)
         if len(keys) > policy.max_keys or any(
             not policy.permits(k.allowed_models, k.rpm_limit, k.concurrency_limit) for k in keys
         ):

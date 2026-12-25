@@ -109,7 +109,9 @@ async def directory(request: Request, actor: Reader):
                 grants = [
                     {x.lower() for x in group}
                     for group in await db.scalars(
-                        select(ApiKey.allowed_models).where(ApiKey.status == "active")
+                        select(ApiKey.allowed_models).where(
+                            ApiKey.tenant_id == actor.tenant_id, ApiKey.status == "active"
+                        )
                     )
                 ]
                 channel.update(

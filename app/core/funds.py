@@ -16,6 +16,7 @@ from app.core.admin_operations import AdminOperations, _digest
 from app.core.errors import GatewayError
 from app.core.keys import KEY_PREFIX
 from app.core.overview import yuan
+from app.core.tenancy import legacy_scope
 from app.db.models import BalanceHold, Customer, CustomerBalance, LedgerEntry, utcnow
 from app.db.repo import post_manual
 
@@ -101,7 +102,12 @@ async def inspect_account(db, cid, mock, *, lock=False):
     if lock:
         # FOR SHARE blocks status edits but permits the FK KEY SHARE acquired by
         # concurrent holds/settlements after they have updated the balance row.
-        await db.get(Customer, cid, with_for_update={"read": True})
+        if not await db.scalar(
+            select(Customer.id)
+            .where(Customer.id == cid, Customer.tenant_id.in_(legacy_scope()))
+            .with_for_update(read=True)
+        ):
+            raise GatewayError(404, "客户不存在", "invalid_request_error", "not_found")
         await db.get(CustomerBalance, cid, with_for_update=True)
     # Two independent scalar subqueries: no fan-out, one statement snapshot.
     ledger = (
@@ -118,7 +124,7 @@ async def inspect_account(db, cid, mock, *, lock=False):
         await db.execute(
             select(Customer, CustomerBalance, ledger, holds)
             .outerjoin(CustomerBalance)
-            .where(Customer.id == cid)
+            .where(Customer.id == cid, Customer.tenant_id.in_(legacy_scope()))
         )
     ).one_or_none()
     if not row:

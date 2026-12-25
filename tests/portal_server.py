@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import secrets
+import signal
 import sys
 import time
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,7 @@ from alembic.config import Config
 from sqlalchemy import select
 
 from app.config import Settings
+from app.core.passwords import hash_password
 from app.core.payments import MockChannel
 from app.core.ratelimit import SlidingWindowRateLimiter
 from app.db.models import (
@@ -33,7 +35,9 @@ from app.db.models import (
     Customer,
     CustomerBalance,
     LedgerEntry,
+    Tenant,
     UsageRecord,
+    User,
 )
 from app.db.session import create_engine, create_session_factory
 from app.main import create_app
@@ -72,6 +76,7 @@ async def seed_demo(database_url: str) -> None:
             if existing is not None:
                 return
             key = ApiKey(
+                tenant_id=customer.tenant_id,
                 customer_id=customer.id,
                 name="演示 Key",
                 key_prefix="demo",
@@ -196,6 +201,66 @@ async def seed_demo(database_url: str) -> None:
         await engine.dispose()
 
 
+async def seed_exercises(url: str, password: str) -> None:
+    """Dedicated synthetic first admins, no enterprises or live model configuration."""
+    engine = create_engine(url)
+    grants = {}
+    try:
+        async with create_session_factory(engine).begin() as db:
+            for code, title in (("exercise-a", "甲方演练"), ("exercise-b", "乙方演练")):
+                tenant, actor = uuid4(), uuid4()
+                grants[str(tenant)] = [code + "-model"]
+                db.add(
+                    Tenant(
+                        id=tenant,
+                        code=code,
+                        name=title,
+                        status="active",
+                        onboarded=True,
+                        first_admin_id=actor,
+                    )
+                )
+                await db.flush()
+                db.add(
+                    User(
+                        id=actor,
+                        tenant_id=tenant,
+                        role="super_admin",
+                        username=code,
+                        username_normalized=code,
+                        email=code + "@example.org",
+                        email_normalized=code + "@example.org",
+                        display_name=title,
+                        password_hash=await hash_password(password),
+                        status="active",
+                    )
+                )
+        os.environ["MT_B_TENANTS"] = json.dumps(grants)
+    finally:
+        await engine.dispose()
+
+
+def enable_manual_grants(root: Path) -> None:
+    """Opt-in Linux demo only. The local operator owns both the directory and process."""
+    if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise RuntimeError("expected a private temporary directory")
+
+    def reload_grants(*_):
+        grants = root / "enterprise.json"
+        try:
+            if grants.is_symlink() or not grants.is_file() or grants.stat().st_size > 16384:
+                raise ValueError
+            raw = grants.read_text(encoding="utf-8")
+            if not isinstance(json.loads(raw), dict):
+                raise ValueError
+            os.environ["MT_B_TENANTS"] = raw
+        except (OSError, ValueError, RecursionError):
+            os.environ.pop("MT_B_TENANTS", None)
+
+    signal.signal(signal.SIGHUP, reload_grants)
+    print(f"Manual exercise grants: SIGHUP PID {os.getpid()}", flush=True)
+
+
 async def redeliver(db: Path, order: UUID) -> None:
     # Test driver only: recreate the platform's success message without exposing a
     # payment control endpoint, signing material, or raw notification in the UI.
@@ -257,12 +322,13 @@ if __name__ == "__main__":
         config.set_main_option("sqlalchemy.url", url)
         command.upgrade(config, "head")
         os.environ["MT_ISOLATED_TENANT_ID"] = str(SELF)
+        os.environ.pop("MT_B_TENANTS", None)
         password = os.environ.pop("E2E_PASS")
         asyncio.run(seed_portal(url, password))
         with patch("getpass.getpass", return_value=password):
             for args in (
                 "user bootstrap-platform --username platform --email platform@example.org",
-                "customer create --name 演示企业",
+                "--tenant test-self customer create --name 演示企业",
             ):
                 if asyncio.run(main_async(args.split() + ["--operator", "e2e"], url)):
                     raise RuntimeError("seed failed")
@@ -302,6 +368,10 @@ if __name__ == "__main__":
             if asyncio.run(main_async([*args, "--reason", "演示初始化"], url)):
                 raise RuntimeError("catalog import failed")
             asyncio.run(seed_demo(url))
+            if os.environ.get("PORTAL_EXERCISE") == "seed":
+                asyncio.run(seed_exercises(url, password))
+            elif os.environ.get("PORTAL_EXERCISE") == "manual":
+                enable_manual_grants(db.parent)
             settings = Settings(
                 _env_file=None,
                 database_url=url,

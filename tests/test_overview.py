@@ -9,6 +9,7 @@ import pytest
 
 from app.core.margin import margin_report
 from app.core.overview import Period, overview
+from tests.mt_seed import SELF
 from tests.test_reports import NEXT, entry, usage
 from tests.test_web_auth import LOGIN, ORIGIN, csrf, seed
 
@@ -25,7 +26,9 @@ def signed_in(web, db, role):
 def test_empty_inventory(db):
     async def fetch(repo):
         async with repo._sessions() as session:
-            return await overview(session, Period.resolve(None, None), include_keys=True)
+            return await overview(
+                session, Period.resolve(None, None), owner=SELF, include_keys=True
+            )
 
     result = db.run(fetch)
     assert result["requests"] == result["customer_count"] == result["key_count"] == 0

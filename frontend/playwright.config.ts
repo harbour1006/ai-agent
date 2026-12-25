@@ -13,7 +13,7 @@ export default defineConfig({
   captureGitInfo:{commit:false,diff:false}, testDir:'e2e', workers:1, timeout:60000,
   use:{baseURL,launchOptions:{executablePath:process.env.CHROMIUM_PATH},trace:'off',timezoneId:'UTC'},
   webServer:[
-    {command:'cd .. && uv run python -m tests.portal_server',url:`${backend}/healthz`},
+    {command:'cd .. && uv run --offline python -m tests.portal_server',env:{PORTAL_EXERCISE:'seed'},url:`${backend}/healthz`},
     {command:`vite --host 127.0.0.1 --port ${webPort}`,env:{API_ORIGIN:backend},url:baseURL},
   ],
 })

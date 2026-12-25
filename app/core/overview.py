@@ -111,10 +111,10 @@ async def summary(
     return result
 
 
-async def overview(db: AsyncSession, period: Period, *, include_keys: bool) -> dict:
+async def overview(db: AsyncSession, period: Period, *, owner: UUID, include_keys: bool) -> dict:
     result = await summary(db, period)
     result["active_customers"] = await queries.active_customers(db, period.start, period.end)
-    result.update(await queries.inventory(db, include_keys))
-    recent = await db.execute(queries.customers().limit(5))
+    result.update(await queries.inventory(db, owner, include_keys))
+    recent = await db.execute(queries.customers(owner).limit(5))
     result["recent_customers"] = [customer_item(*row) for row in recent]
     return result

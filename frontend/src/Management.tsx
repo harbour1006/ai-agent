@@ -37,9 +37,9 @@ function CustomerField({ userId }: { userId: string }) {
   const customers = useInfiniteQuery({
     queryKey: ['management', userId, 'customers', search],
     initialPageParam: 1,
-    queryFn: ({ pageParam }) => api<Page<Customer>>(`/api/admin/customer-options?${new URLSearchParams({
+    queryFn: ({ pageParam, signal }) => api<Page<Customer>>(`/api/admin/customer-options?${new URLSearchParams({
       q: search, page: String(pageParam), page_size: String(pageSize),
-    })}`),
+    })}`, undefined, {signal}),
     getNextPageParam: (last, pages) => pages.length * pageSize < last.total ? pages.length + 1 : undefined,
     retry: false,
   })
@@ -63,9 +63,9 @@ function CustomerField({ userId }: { userId: string }) {
 
 function InviteForm({ user, busy, submit, customer }: { user: User; busy: boolean; submit: (values: NewAccount) => void; customer?: Customer }) {
   const [form] = Form.useForm<NewAccount>()
-  const initial = user.business_open ? 'customer' : 'operator'
+  const initial = (user.enterprise_open || user.business_open) ? 'customer' : 'operator'
   const role = Form.useWatch('role', form) ?? initial
-  const allowed = user.business_open ? roles : { operator: roles.operator, finance: roles.finance, super_admin: roles.super_admin }
+  const allowed = (user.enterprise_open || user.business_open) ? roles : { operator: roles.operator, finance: roles.finance, super_admin: roles.super_admin }
   return <Form form={form} id="invite-form" layout="vertical" disabled={busy} autoComplete="off"
     initialValues={{ role: initial }} onFinish={values => submit({
       ...values, username: values.username.trim(), email: values.email.trim(), display_name: values.display_name.trim(),
@@ -122,7 +122,8 @@ function failure(error: unknown) {
   if (error instanceof ApiError) {
     if (error.status === 403) return '无权操作或验证已失效，请刷新页面。'
     if (error.status === 404) return '记录不存在或不可访问，请刷新列表。'
-    if (error.code === 'identity_exists') return '用户名或邮箱已存在，请核对后重试。'
+    if (error.code === 'identity_unavailable') return '该账号组合不可用，请核对后重试。'
+    if (error.status === 429) return '邀请过于频繁，请稍后重试。'
     if (error.status === 409) return '记录状态已变化，请刷新列表后重试。'
     if (error.status === 400 || error.status === 422) return '请核对账号信息及客户状态后重试。'
   }
@@ -183,13 +184,13 @@ function ActionDialog({ user, action, close }: { user: User; action: Action; clo
 function Directory({ user, view }: Props) {
   const users = view === 'users'
   const [paramsIn, setParams] = useSearchParams()
-  const invite = users && user.business_open ? paramsIn.get('invite') : null
+  const invite = users && (user.enterprise_open || user.business_open) ? paramsIn.get('invite') : null
   const target = useQuery({
     queryKey: ['operations', user.id, 'invite', invite],
     enabled: invite !== null,
-    queryFn: async () => {
+    queryFn: async ({signal}) => {
       const query = new URLSearchParams({ q: invite ?? '', page: '1', page_size: String(pageSize) })
-      const matches = await api<Page<Customer>>(`/api/admin/customer-options?${query}`)
+      const matches = await api<Page<Customer>>(`/api/admin/customer-options?${query}`, undefined, {signal})
       const customer = matches.items.find(item => item.id === invite)
       if (!customer) throw new Error()
       return customer

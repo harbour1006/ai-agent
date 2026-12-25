@@ -43,7 +43,9 @@ def test_operator_required(capsys):
 @pytest.fixture
 def cli(db, capsys):
     def run(*args, code=0):
-        assert asyncio.run(main_async(list(args), database_url=db.url)) == code
+        assert (
+            asyncio.run(main_async(["--tenant", "test-self", *args], database_url=db.url)) == code
+        )
         return capsys.readouterr().out
 
     return run

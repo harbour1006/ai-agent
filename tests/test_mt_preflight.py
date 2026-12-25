@@ -317,4 +317,5 @@ def test_parallel_mapping_pg(db, tmp_path, capsys):
         assert db.run(check) == ["mt.apply"]
     finally:
         config.attributes["verify_mt_copy"] = self_mapping
+        config.attributes["verify_mt_b"] = self_mapping
         command.upgrade(config, "head")

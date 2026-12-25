@@ -107,7 +107,7 @@ async def fetch(db, query, params):
 async def accounts(request: Request, actor: Reader, params: Annotated[CustomerFilters, Query()]):
     async with request.app.state.sessions() as db:
         total, rows = await admin_queries.page_rows(
-            db, admin_queries.customers(), Customer, **params.model_dump()
+            db, admin_queries.customers(actor.tenant_id), Customer, **params.model_dump()
         )
         return page(
             params, total, [funds.account(c, b, mock(request)) for c, b in rows], mock(request)
@@ -125,7 +125,12 @@ def ledger_query():
     reverse = aliased(LedgerEntry)
     return (
         select(LedgerEntry, reverse.id)
-        .outerjoin(reverse, reverse.reverses_entry_id == LedgerEntry.id)
+        .outerjoin(
+            reverse,
+            (reverse.reverses_entry_id == LedgerEntry.id)
+            & (reverse.customer_id == LedgerEntry.customer_id),
+        )
+        .where(LedgerEntry.customer_id.in_(admin_queries.legacy_enterprises()))
         .order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
     )
 
@@ -180,7 +185,11 @@ async def ledger_detail(request: Request, actor: Reader, entry_id: UUID):
 @router.get("/holds")
 async def holds(request: Request, actor: Reader, params: Annotated[HoldFilters, Query()]):
     h = BalanceHold
-    query = params.window(select(h), h.created_at, params.request_id or params.status == "held")
+    query = params.window(
+        select(h).where(h.customer_id.in_(admin_queries.legacy_enterprises())),
+        h.created_at,
+        params.request_id or params.status == "held",
+    )
     for field, value in [
         (h.customer_id, params.customer_id),
         (h.request_id, params.request_id),
@@ -246,7 +255,10 @@ def order_query():
         select(TopupOrder, LedgerEntry, rev.id)
         .outerjoin(LedgerEntry, LedgerEntry.topup_order_id == TopupOrder.id)
         .outerjoin(rev, rev.reverses_entry_id == LedgerEntry.id)
-        .where(TopupOrder.channel == "mock")
+        .where(
+            TopupOrder.channel == "mock",
+            TopupOrder.customer_id.in_(admin_queries.legacy_enterprises()),
+        )
         .order_by(TopupOrder.created_at.desc(), TopupOrder.id)
     )
 
@@ -327,6 +339,7 @@ async def callbacks(request: Request, actor: Reader, params: Annotated[CallbackF
         cb.verified,
         cb.result.in_(["credited", "duplicate"]),
         cb.order_id == TopupOrder.id,
+        TopupOrder.customer_id.in_(admin_queries.legacy_enterprises()),
         TopupOrder.channel == "mock",
     )
     query = (
@@ -342,6 +355,10 @@ async def callbacks(request: Request, actor: Reader, params: Annotated[CallbackF
         .outerjoin(TopupOrder, linked)
         .where(cb.channel == "mock")
     )
+    # Unknown notifications have no tenant evidence. Keep historical single-copy
+    # diagnostics only until a second enterprise scope is present.
+    mixed = select(Customer.id).where(Customer.tenant_id != actor.tenant_id).exists()
+    query = query.where(~mixed | TopupOrder.id.is_not(None))
     if params.unlinked:
         query = query.where(TopupOrder.id.is_(None))
     if params.order_id:

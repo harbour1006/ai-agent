@@ -71,7 +71,7 @@ def replica(raw: str, environment: str) -> URL:
     raise ValueError
 
 
-async def inventory(conn: AsyncConnection) -> dict:
+async def read_only(conn: AsyncConnection) -> None:
     pg = conn.dialect.name == "postgresql"
     if pg:
         await conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
@@ -79,21 +79,31 @@ async def inventory(conn: AsyncConnection) -> dict:
     else:
         await conn.exec_driver_sql("PRAGMA query_only = ON")
         await conn.exec_driver_sql("BEGIN")
+
+
+async def inventory(conn: AsyncConnection) -> dict:
+    await read_only(conn)
     return await conn.run_sync(snapshot)
 
 
 def snapshot(conn) -> dict:
+    return scan_tables(conn, "0009", SOURCE)
+
+
+def scan_tables(conn, revision, source):
     pg = conn.dialect.name == "postgresql"
-    if (conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all() != ["0009"]:
+    if (conn.execute(text("SELECT version_num FROM alembic_version"))).scalars().all() != [
+        revision
+    ]:
         raise ValueError
     names = set(inspect(conn).get_table_names())
-    if names != SOURCE | {"alembic_version"}:
+    if names != source | {"alembic_version"}:
         raise ValueError
     metadata = MetaData()
-    metadata.reflect(conn, only=sorted(SOURCE))
+    metadata.reflect(conn, only=sorted(source))
     tables = metadata.tables
     result = {}
-    for name in sorted(SOURCE):
+    for name in sorted(source):
         table = tables[name]
         pk = list(table.primary_key.columns)
         if not pk:
@@ -102,7 +112,10 @@ def snapshot(conn) -> dict:
         fields = hashlib.sha256()
         count = 0
         # Keyset pages avoid server-side cursors holding a relation open across DDL.
-        page = select(table).order_by(*pk).limit(500)
+        columns = list(table.columns)
+        if revision == "0011" and name in ("api_keys", "customer_policies"):
+            columns.remove(table.c.tenant_id)
+        page = select(*columns).order_by(*pk).limit(500)
         query = page
         while rows := conn.execute(query).mappings().all():
             query = page.where(tuple_(*pk) > tuple_(*(rows[-1][c] for c in pk)))
@@ -234,7 +247,7 @@ def snapshot(conn) -> dict:
             AND t.tgenabled IN ('O','A') AND (t.tgtype & 24)=24 AND NOT t.tgisinternal""")
         )
         risks["missing_append_triggers"] = len(TRIGGERS - set(enabled))
-    return dict(revision="0009", backend=conn.dialect.name, tables=result, risks=risks)
+    return dict(revision=revision, backend=conn.dialect.name, tables=result, risks=risks)
 
 
 async def run_preflight(args: argparse.Namespace, database_url: str | None) -> int:

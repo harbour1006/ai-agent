@@ -49,6 +49,7 @@ def _identity(user: User, name: str | None) -> dict:
         "id": user.id,
         "tenant_id": user.tenant_id,
         "business_open": user.business_open,
+        "enterprise_open": user.enterprise_open,
         "username": user.username,
         "email": user.email,
         "display_name": user.display_name,
@@ -56,7 +57,7 @@ def _identity(user: User, name: str | None) -> dict:
         "customer_id": user.customer_id,
         "customer_name": name,
         "permissions": ["manage_users"]
-        if user.role == "super_admin" or (user.role == "operator" and user.business_open)
+        if user.role == "super_admin" or (user.role == "operator" and user.enterprise_open)
         else [],
         "last_login_at": user.last_login_at.replace(tzinfo=UTC) if user.last_login_at else None,
         "status": user.status,

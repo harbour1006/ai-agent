@@ -5,6 +5,7 @@ export type User = {
   display_name: string
   tenant_id?: string | null
   business_open?: boolean
+  enterprise_open?: boolean
   role: 'platform_admin' | 'super_admin' | 'operator' | 'finance' | 'customer'
   customer_id: string | null
   customer_name: string | null
@@ -29,10 +30,19 @@ export class ApiError extends Error {
 export const expiredEvent = 'session:expired'
 const publicPaths = ['/api/auth/login', '/api/auth/activate', '/api/auth/reset-password']
 
+// Invalidate slow reads and one-time responses when the authenticated workspace changes.
+let workspace = new AbortController()
+export function cancelWorkspace() {
+  workspace.abort()
+  workspace = new AbortController()
+}
+
 export async function api<T>(path: string, body?: unknown, write?: {method?: 'POST'|'PATCH', idempotencyKey?: string, signal?: AbortSignal}): Promise<T> {
-  const options: RequestInit = { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: write?.signal }
+  const signal = path.startsWith('/api/auth/') ? write?.signal : write?.signal ? AbortSignal.any([workspace.signal, write.signal]) : workspace.signal
+  const options: RequestInit = { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal }
   if (body !== undefined) {
-    const { csrf_token } = await api<{ csrf_token: string }>('/api/auth/csrf', undefined, {signal: write?.signal})
+    const { csrf_token } = await api<{ csrf_token: string }>('/api/auth/csrf', undefined, {signal})
+    signal?.throwIfAborted()
     if (!csrf_token) throw new ApiError(403, 'csrf_missing')
     options.method = write?.method ?? 'POST'
     options.headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token }
@@ -40,8 +50,10 @@ export async function api<T>(path: string, body?: unknown, write?: {method?: 'PO
     options.body = JSON.stringify(body)
   }
   const response = await fetch(path, options)
+  signal?.throwIfAborted()
   if (!response.ok) {
     const data = await response.json().catch(() => null)
+    signal?.throwIfAborted()
     const code = data?.error?.code ?? data?.code ?? 'request_failed'
     const message = data?.error?.message ?? data?.message
     if (response.status === 401 && !publicPaths.includes(path) && path !== '/api/auth/me') {
@@ -51,5 +63,6 @@ export async function api<T>(path: string, body?: unknown, write?: {method?: 'PO
   }
   if (response.status === 204) return undefined as T
   const text = await response.text()
+  signal?.throwIfAborted()
   return text ? JSON.parse(text) : undefined as T
 }

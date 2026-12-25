@@ -36,7 +36,7 @@ test('独立库导入、改价与恢复、上下架、授权和共享渠道',asy
   await page.getByText('确认创建').click()
   await expect(page.getByRole('heading',{name:'目录验收企业'})).toBeVisible()
   const detail=page.url(), id=detail.split('/').pop()!
-  execFileSync('uv',['run','python','scripts/gwctl.py','balance','credit','--customer',id,'--amount','10','--operator','e2e','--reason','demo'],{
+  execFileSync('uv',['run','python','scripts/gwctl.py','--tenant','test-self','balance','credit','--customer',id,'--amount','10','--operator','e2e','--reason','demo'],{
     cwd:'..',env:{...process.env,DATABASE_URL:`sqlite+aiosqlite:///${process.env.PORTAL_TEST_DIR}/gateway_test.sqlite3`},
   })
   await page.getByText('签发 Key',{exact:true}).click()
