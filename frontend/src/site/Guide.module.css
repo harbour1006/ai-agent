@@ -1,0 +1,43 @@
+.guide { max-width:1190px; padding:48px 36px 80px; margin:auto; display:grid; grid-template-columns:220px minmax(0,1fr); gap:6%; min-height:78vh }
+.guide nav { display:grid; align-self:start; position:sticky; top:104px; max-height:calc(100vh - 120px); overflow:auto; border-right:1px solid var(--line); padding:6px 18px 12px 4px }
+.guide nav strong { font-size:20px; padding:0 12px 14px }
+.guide nav a { color:#364967; padding:8px 12px; border-radius:8px }
+.guide nav a[href*='#'] { padding-left:26px; font-size:14px }
+.guide nav a[aria-current] { color:var(--accent); background:#edf5ff; font-weight:bold }
+.guide article h1 { font-size:clamp(29px,3vw,38px); line-height:1.3; margin-bottom:24px }
+.guide article h2 { font-size:23px; margin:42px 0 14px; text-align:left }
+.guide article p { margin:16px 0 }
+.guide article p a { margin-inline:4px }
+.guide :not(pre)>code { font-size:.93em; background:#edf4ff; color:#154286; padding:2px 5px; border-radius:4px }
+.note { background:#f0f7ff; padding:18px; border-left:4px solid var(--blue) }
+.guide dl { padding:10px 20px; background:#f7faff; border-radius:12px }
+.guide dt { font-weight:bold; margin-top:10px }
+.guide dd { margin:0 0 12px; color:#445977 }
+.guide ol,.guide ul { padding-left:22px }
+.guide li { margin-bottom:12px; color:#445977 }
+.steps { list-style:none; counter-reset:steps }
+.guide .steps { padding:0 }
+.guide .steps li { position:relative; padding:12px 0 18px 58px; border-bottom:1px solid var(--line) }
+.steps li:before { counter-increment:steps; content:counter(steps); display:grid; place-content:center; position:absolute; left:0; background:#ebf3ff; color:var(--accent); border-radius:50%; width:38px; height:38px; font-weight:700 }
+.steps strong { display:block; color:var(--ink); font-size:19px }
+.switches,.switches div,.snippet div { display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:space-between }
+.switches div { gap:0; padding:4px; background:#eef4ff; border-radius:10px }
+.switches button,.snippet button { border-radius:7px; padding:6px 16px; font-size:15px }
+.switches [aria-pressed=true] { background:#1759db; color:white }
+.snippet { margin:14px 0 24px; border-radius:14px; background:#102447; color:#e7f3ff; font-size:14px }
+.snippet div { padding:10px 16px; border-bottom:1px solid #324767 }
+.snippet span[role] { margin-left:auto; color:#94f3ff }
+.snippet button { background:#244676 }
+.snippet button:hover { background:#245ad1 }
+.snippet pre { padding:20px; margin:0; overflow:auto; line-height:1.8; tab-size:4 }
+.table { overflow:auto; margin-block:24px }
+.table table { min-width:550px; width:100%; border-collapse:collapse; font-size:15px; text-align:left }
+.table :is(th,td) { padding:12px; border-bottom:1px solid var(--line) }
+.table thead { background:#eef5ff }
+@media(max-width:850px){
+  .guide { display:block; padding:20px 16px 50px }
+  .guide nav { position:static; display:flex; flex-wrap:wrap; padding:0 0 14px; margin:0 0 24px; max-height:none; border:0; border-bottom:1px solid var(--line) }
+  .guide nav strong { display:none }
+  .guide nav a,.guide nav a[href*='#'] { font-size:14px; padding:7px 9px }
+  .snippet pre { padding:14px; font-size:13px }
+}

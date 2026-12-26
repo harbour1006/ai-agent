@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { WalletOutlined, FileTextOutlined, ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined, BarChartOutlined, PieChartOutlined, AuditOutlined, FileSearchOutlined } from '@ant-design/icons'
+import { HomeOutlined, WalletOutlined, FileTextOutlined, ApiOutlined, ClusterOutlined, DollarOutlined, AppstoreOutlined, BankOutlined, KeyOutlined, LogoutOutlined, MailOutlined, MenuOutlined, SafetyOutlined, TeamOutlined, BarChartOutlined, PieChartOutlined, AuditOutlined, FileSearchOutlined } from '@ant-design/icons'
 import { Alert, Avatar, Button, Drawer, Result, Spin } from 'antd'
 import { hashKey, QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, cancelWorkspace, expiredEvent, hasFunds, hasReports, type User } from './api'
@@ -45,13 +45,6 @@ const canManage = (user: User) => ['super_admin', 'operator'].includes(user.role
 const isFinancial = (user: User) => user.role === 'super_admin' || user.role === 'finance'
 const display = (user: User) => user.display_name || user.username
 const title = (user: User) => user.role === 'platform_admin' ? '平台管理' : user.role === 'customer' ? '客户工作区' : hasReports(user) ? '运营首页' : '租户工作区'
-
-export function takeToken() {
-  if (!['/activate', '/reset-password'].includes(location.pathname)) return
-  const token = new URLSearchParams(location.hash.slice(1)).get('token')
-  history.replaceState(null, '', location.pathname)
-  return token || undefined
-}
 
 function Failure({ forbidden = false }: { forbidden?: boolean }) {
   return <Result status={forbidden ? '403' : '404'} title={<h1>{forbidden ? '无访问权限' : '页面不存在'}</h1>}
@@ -145,6 +138,7 @@ function Shell({ user, leave }: { user: User; leave: (notice?: string) => void }
       {isFinancial(user) && <NavLink onClick={() => setOpen(false)} to={audit}><FileSearchOutlined />审计查询</NavLink>}
     </>}
     <NavLink onClick={() => setOpen(false)} to={security}><SafetyOutlined />账号安全</NavLink>
+    <Link to="/"><HomeOutlined aria-hidden />返回官网</Link>
   </nav>
   let content
   const customerId = customerPath.exec(pathname)?.[1]
@@ -227,7 +221,7 @@ function Protected() {
   if (me.isPending) return <Loading />
   if (me.error instanceof ApiError && me.error.status === 401) return <Navigate replace to="/login" />
   if (me.isError) return <Retry retry={me.refetch} />
-  if (pathname === '/') return <Navigate replace to={home(me.data)} />
+  if (pathname === '/workspace') return <Navigate replace to={home(me.data)} />
   return <Private key={`${me.data.role}:${me.data.id}:${me.data.tenant_id}:${me.data.customer_id}:${me.data.business_open}:${me.data.enterprise_open}:${me.data.procurement_open}:${me.data.directory_open}:${me.data.funds_open}:${me.data.reports_open}:${generation}`} user={me.data} leave={notice => {
     client.clear()
     navigate('/login', {replace:true, state: notice})
@@ -248,6 +242,6 @@ export default function App({ initialToken }: { initialToken?: string }) {
         navigate(user ? home(user) : '/login', {replace:true, state: notice})
       }} />
   }
-  if (!['/', '/platform', '/admin', '/console', ...consolePages.map(p => p.path), security, procurement, customers, keys, funds, orders, ...management, ...insightPaths, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
+  if (!['/workspace', '/platform', '/admin', '/console', ...consolePages.map(p => p.path), security, procurement, customers, keys, funds, orders, ...management, ...insightPaths, ...catalogPages.map(({ view }) => `/admin/${view}`)].includes(pathname) && !customerPath.test(pathname)) return <><Brand /><Failure /></>
   return <Protected />
 }

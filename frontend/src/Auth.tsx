@@ -95,7 +95,7 @@ export function Auth({ action, token, notice, onDone }: {
         {labels[action]}<ArrowRightOutlined />
       </Button>
     </Form>}
-    {!change && <footer>{login ? <><SafetyCertificateOutlined /> 忘记密码请联系管理员</> : <Link to="/login" replace>返回登录</Link>}</footer>}
+    {!change && <footer>{login ? <><SafetyCertificateOutlined /> 忘记密码请联系管理员 · <Link to="/">返回官网</Link></> : <Link to="/login" replace>返回登录</Link>}</footer>}
   </div>
   return change ? <section className={styles.security}>{form}</section> : <main className={styles.auth}>
     <section className={styles.hero}>
