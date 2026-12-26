@@ -370,6 +370,14 @@ async def redeliver(db: Path, order: UUID) -> None:
 
 
 def portal_upstream():
+    if os.environ.get("PORTAL_EXERCISE") == "ef" and os.environ.get("PORTAL_8H") == "1":
+        from fastapi import FastAPI
+
+        from tests.fake_upstream.stage8h import export_sample
+
+        sample = FastAPI()
+        sample.post("/ok/v1/chat/completions")(export_sample)
+        return sample
     fake = create_fake_upstream(FakeUpstreamState(slow_seconds=45))
 
     async def dispatch(scope, receive, send):

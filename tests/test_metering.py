@@ -198,8 +198,14 @@ async def test_disconnect_while_queued_is_free(
         await await_until(lambda: gateway.gate_stats(model).waiting == 1, message="queued")
         queued.cancel()
         await asyncio.gather(queued, return_exceptions=True)
-        fake_upstream.state.hold.release()
-        await holder
+        # Client cancellation can finish before the server observes the disconnect.
+        # Keep the only slot occupied until the gateway has removed the waiter.
+        try:
+            await await_until(lambda: gateway.gate_stats(model).waiting == 0, message="queue empty")
+        finally:
+            fake_upstream.state.hold.release()
+            await holder
+    assert len(fake_upstream.state.requests) == 1
     records = await asyncio.to_thread(db.wait_records, 2)
     left = [r for r in records if r.outcome == "client_disconnected"]
     assert len(records) == 2 and len(left) == 1

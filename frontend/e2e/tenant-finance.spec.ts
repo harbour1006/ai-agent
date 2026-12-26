@@ -1,8 +1,11 @@
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
+import { enterSite, reconcileConsumption, staff } from './stage8h'
 import { backend } from './local'
 import { invite, issue, login, model, picture, publish, purchase } from './tenant-helpers'
+
+const integrated = process.env.PORTAL_EXERCISE === '8h'
 
 async function get(page: Page, path: string) {
   const response = await page.request.get('/api/' + path)
@@ -57,10 +60,16 @@ async function keyFor(page:Page, balance:boolean) {
   const topup=await fetch(`${backend}/v1/topups`,{headers,method:'POST',redirect:'error',body:JSON.stringify({amount:'10'})})
   expect(topup.status).toBe(403)
   await topup.body?.cancel()
+  if (integrated) {
+    const models=await fetch(`${backend}/v1/models`,{headers,redirect:'error'})
+    expect(models.status).toBe(200)
+    expect((await models.json()).data).toMatchObject([{id:model}])
+  }
   return async (status:number) => {
     const call=await fetch(`${backend}/v1/chat/completions`,{headers,method:'POST',redirect:'error',body:JSON.stringify({model,messages:[{role:'user',content:'test'}],max_tokens:50})})
     await call.text()
     expect(call.status).toBe(status)
+    return call.headers.get('x-request-id')
   }
 }
 
@@ -86,11 +95,11 @@ async function report(page:Page, net:string, profit:string) {
   await expect(page.getByText('估算毛利（元）',{exact:true}).locator('..').locator('strong')).toHaveText(profit)
 }
 
-async function upload(page:Page) {
+async function upload(page:Page, date='2026-12-17', contents?:Buffer) {
   await page.goto('/admin/reconciliation')
-  const manifest={date:'2026-12-17',scope:'all',complete:true,total:2,pages:['page.json']}
+  const manifest={date,scope:'all',complete:true,total:contents?1:2,pages:['page.json']}
   await page.getByLabel('选择 manifest.json').setInputFiles({name:'manifest.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(manifest))})
-  await page.getByLabel('选择全部分页文件').setInputFiles({name:'page.json',mimeType:'application/json',buffer:readFileSync('../tests/fixtures/upstream_detail/detail_2026-12-17.json')})
+  await page.getByLabel('选择全部分页文件').setInputFiles({name:'page.json',mimeType:'application/json',buffer:contents??readFileSync('../tests/fixtures/upstream_detail/detail_2026-12-17.json')})
   await page.getByRole('button',{name:'确认提交核对',exact:true}).click()
   const dialog=page.getByRole('dialog')
   const submit=dialog.getByRole('button',{name:'确认上传并核对'})
@@ -98,16 +107,18 @@ async function upload(page:Page) {
   await dialog.getByRole('checkbox',{name:/我已核实清单/}).check()
   await submit.click()
   await expect(page.getByText(/上传核对完成/)).toBeVisible()
-  await expect(page.getByRole('heading',{name:'批次 2026-12-17'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'批次 '+date})).toBeVisible()
   const id=new URL(page.url()).searchParams.get('run_id')
   expect(id).toBeTruthy()
   return id
 }
 
-test('本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a,browser})=>{
+test(integrated?'8H 官网、五角色与同笔消费复核审计':'本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a,browser})=>{
   test.setTimeout(210000)
   const [b,platform,one,peer,two,other]=await Promise.all(Array.from({length:6},()=>browser.newPage()))
+  const extra: Page[]=[]
   try {
+    if (integrated) await enterSite(platform)
     await login(platform,'platform')
     const before=await get(platform,'platform/workspace')
     await configure(a,'a')
@@ -135,8 +146,8 @@ test('本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a
     await fund(two)
     await fund(other)
     expect((await get(a,'admin/reports/operations')).summary.net_consumption).toBe('0.000000')
-    await callA(200)
-    await callB(200)
+    const rid=await callA(200)
+    const bid=await callB(200)
     for (const [page,expected] of [[one,'9.999289'],[peer,'9.999289'],[two,'10.000000'],[other,'9.999052']] as const) {
       const account=await get(page,'console/balance')
       expect(account.balance).toBe(expected)
@@ -152,6 +163,10 @@ test('本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a
     await platform.reload()
     await expect(platform.getByText(`全平台已记录请求：${before.requests+2} · Token 总量：${before.tokens+174}`)).toBeVisible()
     expect((await platform.request.get('/api/admin/funds')).status()).toBe(403)
+    if (integrated) {
+      const finance=await staff(browser,a,extra)
+      await reconcileConsumption({a,b,one,finance,cid,first,rid,bid,get,upload})
+    }
     await a.goto('/admin/funds?customer_id='+cid)
     await a.getByRole('article').filter({hasText:'消费'}).getByRole('button',{name:'全额冲正'}).click()
     const dialog=a.getByRole('dialog')
@@ -162,6 +177,22 @@ test('本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a
     expect((await get(peer,'console/balance')).balance).toBe('10.000000')
     expect((await get(other,'console/balance')).balance).toBe('9.999052')
     await report(a,'0.000000','-0.00047400')
+    if (integrated) {
+      expect((await get(two,'console/balance')).balance).toBe('10.000000')
+      await report(b,'0.000948','0.00047400')
+      const after=await get(a,'admin/ledger?customer_id='+cid)
+      expect(after.total).toBe(3)
+      expect(after.items[0]).toMatchObject({entry_type:'reversal',amount:'0.000711',reverses_entry_id:after.items[1].id})
+      expect(after.items[1]).toMatchObject({request_id:rid,reversed_by:after.items[0].id})
+      await peer.goto('/console/api-keys')
+      const row=peer.getByRole('article').filter({hasText:'核价演练'})
+      await row.getByText('吊销',{exact:true}).click()
+      await peer.getByRole('button',{name:'确认吊销'}).press('Enter')
+      await expect(row.getByText('已吊销')).toBeVisible()
+      await callA(401)
+      expect((await get(a,'admin/usage')).total).toBe(1)
+      return
+    }
     const runA=await upload(a)
     expect((await b.request.get('/api/admin/reconciliation/runs/'+runA)).status()).toBe(404)
     const runB=await upload(b)
@@ -169,6 +200,6 @@ test('本机 EF 隔离收款、消费、报表、日账与冲正',async ({page:a
     expect(await upload(a)).toBe(runA)
     expect((await get(peer,'console/balance')).balance).toBe('10.000000')
   } finally {
-    await Promise.all([b,platform,one,peer,two,other].map(page=>page.close()))
+    await Promise.all([...extra,b,platform,one,peer,two,other].map(page=>page.close()))
   }
 })

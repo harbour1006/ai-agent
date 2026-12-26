@@ -24,7 +24,8 @@
 .page dt { color: #586a87; }
 .page dd { text-align: right; margin: 0; font-weight: 600; }
 .card p { margin-top: 12px; }
-.chart { height: 210px; width: 100%; }
+/* Contain the previous SVG size until ResizeObserver resizes the chart. */
+.chart { height: 210px; width: 100%; overflow: clip; }
 .scroll { max-height: 240px; overflow: auto; margin-top: 12px; }
 .page table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .page th { position: sticky; top: 0; background: #f3f6fc; }
