@@ -6,14 +6,16 @@ import s from './Site.module.css'
 
 const Home = lazy(() => import('./Home'))
 const Guide = lazy(() => import('./Guide'))
+const Models = lazy(() => import('./Models'))
 const titles = {
   '/': ['首页', '了解企业模型 API、模型授权与企业用量管理。'],
+  '/models': ['模型广场', '按名称、系列和用途浏览模型展示清单。'],
   '/pricing': ['模型与计费', '了解计价单位、预扣与实际消费的区别。'],
   '/docs': ['快速开始', '从企业邀请到核对首次调用用量。'],
   '/docs/access': ['如何开通', '了解邀请激活与企业密钥管理。'],
   '/docs/api': ['API 参考', '查看模型列表、对话请求、流式响应和错误码。'],
 }
-const nav = [['/', '首页'], ['/#features', '产品能力'], ['/#scenes', '应用场景'], ['/pricing', '模型与计费'], ['/docs', '接入文档']]
+const nav = [['/', '首页'], ['/#features', '产品能力'], ['/#scenes', '应用场景'], ['/models', '模型广场'], ['/pricing', '模型与计费'], ['/docs', '接入文档']]
 
 export default function Site({ page }: { page: PublicPage }) {
   const [open, toggle] = useState(false)
@@ -40,7 +42,7 @@ export default function Site({ page }: { page: PublicPage }) {
       </div>
     </header>
     <main id="main" tabIndex={-1}><Suspense fallback={<p role="status">正在加载…</p>}>
-      {page === '/' ? <Home /> : <Guide page={page} title={titles[page][0]} />}
+      {page === '/' ? <Home /> : page === '/models' ? <Models /> : <Guide page={page} title={titles[page][0]} />}
     </Suspense></main>
     <footer><div className={s.wrap}><Brand /><Link to="/docs/access">如何开通</Link><Link to="/pricing">模型与计费</Link><Link to="/docs/api">API 参考</Link><span>本机演示 · 暂不对外销售</span></div></footer>
   </div>

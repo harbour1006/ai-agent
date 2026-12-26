@@ -1,13 +1,25 @@
 # 河北OPC Token平台｜新会话交接
 
-**当前：负责人已明确授权 [8H 集成与整体验收](../STAGE-8H-TASKS.md) §2～4 及补强措施，基线 `7333e19`，本机工程回归已通过，待负责人手验，未提交。** 见 D-079、[验收记录](8H_ACCEPTANCE.md)和 [README 手验](../README.md)。8H 不等于 MT-H，未授权真实服务、业务库、收款、部署、Git 提交推送或阶段 9。
+**当前：[8I 官网模型广场](../STAGE-8I-TASKS.md) 已获本机开发授权（D-081），待负责人手验。HEAD `0254da5 8H completed`，8I 未提交。** 不启动真实服务或后续阶段。
 
-## 8H 本轮工程记录（2026-12-26）
+## 8I 本机交接（2026-12-26）
+
+- 先核实 `git status -sb` 和 `git log -1 --oneline`，保留旧文档改动、未跟踪任务书和新代码。按 [AGENTS](../AGENTS.md) 读 [PRD](../PRD.md)、[上游事实](UPSTREAM_NOTES.md)、[8I](../STAGE-8I-TASKS.md)、[公开清单](8G_CONTENT.md)、D-077、079～081。手验见 [README](../README.md)。仅本机，负责人验收、上线与 Git 操作相互独立。
+- `frontend/src/Router.tsx` 精确识别 `/models`，`site/Site.tsx` 六项主导航，`Guide.tsx` 计费引导。`site/Models.tsx`、`Models.module.css`、`modelNames.ts` 独立懒加载，无新依赖。筛选在正文，现有文档及后台侧栏不变。仅名称中的 ASR、TTS、Image、Video、I2V/R2V/T2V、MT、LiveTranslate、reranker、Chat 作用途提示，其余未分类；系列不表示厂商归属。晓伴 MoMa 公开 HTML 未提供主区，无脱敏参考图，无法证明一致。
+- 版本：前端 `src` 与 `e2e` 两目录文件按仓库相对路径排序，依次拼接路径、NUL、文件字节的 SHA-256 为 `e0273b8afc778935524c37a629b595bbbded972293a86d64e8cf4caf76cd948f`。§6 独立拆分 88 行 → 92 项 → 87 名，8 页末页 3 条；四组搜索 9/2/4/5。生产 Models JS 6.47 kB 含全部名单，入口、Site、Home、Guide 均不含名单；私有 Workspace 541.72 kB 仍有体积提示。
+- 隔离：从 HEAD 导出无 `.env` 的独立源码副本，前端叠加工作区 `src`、`e2e` 和任务书。`env -i` 仅保留工具路径及 HOME，显式内存 DATABASE_URL、空上游凭据及告警、禁 live 和真实支付；仅本机模拟。后端无改动，分别 `uv run --offline --frozen pytest -q`：专用临时 PostgreSQL 16 数字回环 `portal8i_test` 一轮 **618 通过、1 live 跳过**（603.01s，0，已停止）；SQLite **600 通过、19 跳过**（478.19s，0，18 项依赖 PG 和 1 live）。不是 8H 三轮复用。
+- 前端 `npx --offline pnpm@10.15.1` 执行 `install --offline --frozen-lockfile`、`typecheck`、`lint`、`build`、`test --maxWorkers=1` 分别 0；Vitest **153/153**。首次生产预览临时限制 10 秒，广场切换计费时超时（1，原公开页通过）；初图发现 320px 品牌末字换行，调整页头间距并优化系列图形。
+
+- 首次修复后生产预览 2/2（0）；筛选图中输入框焦点线压住搜索图标，改为整框焦点。新副本重做上述冻结安装、类型、lint、构建和单 worker 单测，均 0，仍为 153 项。生产包逐个检查 87 个全名只出现在 Models JS（0）。`API_ORIGIN=http://127.0.0.1:1`、`vite preview --host 127.0.0.1 --port 15236 --strictPort` 无后端，临时 Playwright 配置运行 `site.spec.ts` 的广场及公开直达、附加长名称/键盘/存储检查 **3/3**（0），再验五页逐项进入、返回、跳到正文及剪贴板缺失 **1/1**（0）。不计入五组回归。1440、820、390、320px 首屏和筛选、空态共 6 张 PNG 复查于 `var/preview/8i/`，不入库；另测 1051、1001px 长标题。默认和已登录均不应查询经营数据。
+
+- 最终 `uv run --offline ruff check .`、`uv run --offline ruff format --check .`（196 文件）均 0。Chromium headless shell 1248，15173/18088，`pnpm test:e2e` 默认及 `PORTAL_EXERCISE=cd`、`ef`、`site`、`8h` 分组新建环境串行，焦点修正前后两次均 **13+1+1+5+1=21/21**，各组退出 0，无跳过。保留五页原禁词和网络断言，加测所有分页、组合筛选、复制成功/拒绝和五身份返回广场。Git 空白及相对链接检查 0，临时 PG 已清理。下一步仅负责人本机手验，未授权继续开发后续阶段。
+
+## 8H 已验收历史基线（2026-12-26）
 
 - 最终指纹 `f47f082d`（完整值、时间、失败修复见验收记录）。独立本机 PostgreSQL 16 `h8rc_test` 连续三轮各 **618 通过、1 live 跳过**，退出 0/0/0；SQLite **600 通过、19 跳过**（18 PG 专项及 live）。独立 `0015` 40 表备份还原和两次重启 1/1。Ruff 检查和格式、前端离线冻结安装、类型、ESLint、Vitest **151/151**、构建、Playwright **13+1+1+4+1=20/20** 均 0。私有 Workspace 541.72 kB 体积提示仍在；Chromium 1248 备用端口，本机脱敏图 14 张在 `var/preview/8h/`，不入库。专用临时 PG 已停止并清理。
 
 - `frontend/playwright.config.ts` 单独选择 `8h`，`frontend/e2e/tenant-finance.spec.ts` 复用 EF，`frontend/e2e/stage8h.ts` 加入独立假上游事实与财务复核审计。`tests/portal_server.py` 和 `tests/fake_upstream/stage8h.py` 仅 `ef` + `PORTAL_8H=1` 使用专用非流式样本。`tests/test_stage8h.py` 增加 6 项完整回归；`tests/rehearsal_8h.py` 是显式专库恢复演练，不在默认收集中。`Overview.module.css` 修正窄屏重绘前图表暂时横溢；`tests/test_metering.py` 保持占位直到服务端确认排队取消并加强零转发断言。未改后端业务实现、迁移、资金或权限规则。
-- 手验按 README 最上方 8H 步骤，禁止用 EF 固定历史样本代替同笔核对。未通过负责人手验前不标记阶段 8 完成。
+- 手验按 README 最上方 8H 步骤，禁止用 EF 固定历史样本代替同笔核对。负责人已确认验收通过，见 [验收记录](8H_ACCEPTANCE.md)。
 
 ## 8H 授权前交接存档（2026-12-26，以下提示词已由 D-079 取代）
 
@@ -132,4 +144,4 @@
 
 ## 后续路线
 
-MT-B → MT-C+MT-D → MT-E+MT-F 已完成本机隔离验收。当前 **8G 官网与接入文档（已验收）→ 8H 集成与验收（已获本机实施授权，待负责人验收）**。MT-G 在线拉账、MT-H 真实联调、阶段 6 继续暂缓。8G、8H 不构成部署、支付、经营、真实上游或 Git 操作授权。
+MT-B → MT-C+MT-D → MT-E+MT-F 已完成本机隔离验收。当前 **8G 官网与接入文档（已验收）→ 8H 集成与验收（已验收）→ 8I 官网模型广场（待手验）**。MT-G 在线拉账、MT-H 真实联调、阶段 6 继续暂缓。8G、8H 不构成部署、支付、经营、真实上游或 Git 操作授权。

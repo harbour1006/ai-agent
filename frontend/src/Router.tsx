@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom'
 
 const Workspace = lazy(() => import('./Workspace'))
 const Site = lazy(() => import('./site/Site'))
-const pages = ['/', '/pricing', '/docs', '/docs/access', '/docs/api'] as const
+const pages = ['/', '/models', '/pricing', '/docs', '/docs/access', '/docs/api'] as const
 export type PublicPage = typeof pages[number]
 
 export default function Router({ initialToken }: { initialToken?: string }) {

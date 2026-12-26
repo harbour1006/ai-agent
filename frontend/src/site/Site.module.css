@@ -67,7 +67,7 @@
   .diagram { min-height:180px }
   .steps { gap:12px }
 }
-@media(max-width:920px){
+@media(max-width:1000px){
   .site header .wrap { min-height:64px; gap:12px }
   .site header nav { display:none; position:absolute; inset:100% 0 auto; background:white; padding:4px 20px 14px; box-shadow:0 16px 24px #0e428a18 }
   .site header nav.open { display:grid; gap:0 }
@@ -102,6 +102,10 @@
   .diagram strong,.diagram b { padding:8px }
   .steps { display:grid; justify-content:start; margin:auto; width:fit-content; gap:0 }
   .site footer .wrap>div,.site footer span { width:100% }
+}
+@media(max-width:355px){
+  .site header .wrap { width:calc(100% - 20px); gap:4px }
+  .site header .primary { padding-inline:8px }
 }
 @media(prefers-reduced-motion:reduce){
   .site a,.site a.primary,.site a.outline { transition:none }

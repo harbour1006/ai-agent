@@ -13,6 +13,7 @@ function Pricing() {
   return <>
     <p className={s.note}>不同服务方独立定价，请登录查看本企业授权与售价。公开页面不提供统一报价，未列出价格不代表免费。</p>
     <h2>先确认模型与售价</h2>
+    <p><Link to="/models">浏览模型广场</Link>可按名称查找版本。展示清单不代表已接入或可调用。</p>
     <p>用企业账号进入<Link to="/workspace">控制台</Link>，打开「模型与售价」。同一服务方对其企业采用统一售价，不同服务方即使模型名称相同，售价也可能不同。实际可调用范围还取决于所用 Key。</p>
     <h2>如何计算一次调用的费用？</h2>
     <p>单价单位为元 / 百万 Token。一次请求分三项计价，相加后再取整。</p>
@@ -67,7 +68,7 @@ function Start() {
   </>
 }
 
-export default function Guide({ title, page }: { title: string; page: Exclude<PublicPage, '/'> }) {
+export default function Guide({ title, page }: { title: string; page: Exclude<PublicPage, '/' | '/models'> }) {
   useAnchor()
   return <div className={s.guide}>
     <nav aria-label="文档目录"><strong>接入文档</strong>{contents.map(([to, text]) => <Link key={to} to={to} aria-current={page === to ? 'page' : undefined}>{text}</Link>)}</nav>
