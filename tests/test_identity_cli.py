@@ -165,6 +165,7 @@ def test_upgrade_preserves_business_data(db: Db, monkeypatch):
     config.attributes["verify_mt_copy"] = self_mapping
     config.attributes["verify_mt_b"] = self_mapping
     config.attributes["verify_mt_cd"] = self_mapping
+    config.attributes["verify_mt_ef"] = self_mapping
     command.downgrade(config, "0005")
     try:
         issued = db.legacy_key()

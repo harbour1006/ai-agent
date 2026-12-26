@@ -131,4 +131,5 @@ def test_mixed_copy(db, tmp_path, monkeypatch, capsys):
             command.downgrade(cfg, "0011")
     finally:
         cfg.attributes["verify_mt_cd"] = self_mapping
+        cfg.attributes["verify_mt_ef"] = self_mapping
         command.upgrade(cfg, "head")

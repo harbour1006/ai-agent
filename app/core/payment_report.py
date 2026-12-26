@@ -90,28 +90,78 @@ async def reconcile_payments(
     def in_range(column):
         return and_(column >= start, column < end)
 
+    from app.core.report_scope import legacy_only
+    from app.core.tenancy import operating_owner
+    from app.db.models import Customer, Merchant, OrderScope
+
+    owner = operating_owner.get()
+    allowed = select(OrderScope.order_id).where(OrderScope.tenant_id == owner)
+    companies = select(Customer.id).where(Customer.tenant_id == owner)
+    merchants = select(Merchant.identity).where(Merchant.tenant_id == owner)
     # An orphan has no channel payment date. Fall back to the dates on the other two sides.
     # The outer joins fetch counterparts without any date filter in the same DB snapshot.
     candidates = union(
         select(tx.order_id).where(
-            tx.status == "paid", in_range(func.coalesce(tx.paid_at, tx.created_at))
+            *(
+                (tx.merchant.in_(merchants), tx.customer_id.in_(companies))
+                if owner
+                else (legacy_only(),)
+            ),
+            tx.status == "paid",
+            in_range(func.coalesce(tx.paid_at, tx.created_at)),
         ),
         select(order.id).where(
+            *(
+                (order.id.in_(allowed), order.customer_id.in_(companies))
+                if owner
+                else (legacy_only(),)
+            ),
             order.status == "paid",
             or_(
                 in_range(func.coalesce(order.paid_at, order.created_at)),
                 in_range(order.credited_at),
             ),
         ),
-        select(entry.topup_order_id).where(entry.entry_type == "topup", in_range(entry.created_at)),
+        select(entry.topup_order_id).where(
+            *((entry.customer_id.in_(companies),) if owner else (legacy_only(),)),
+            entry.entry_type == "topup",
+            in_range(entry.created_at),
+        ),
     ).cte("candidates")
     oid = candidates.c.order_id
     rows = (
         select(oid, tx, order, entry)
         .select_from(candidates)
-        .outerjoin(tx, tx.order_id == oid)
-        .outerjoin(order, order.id == oid)
-        .outerjoin(entry, and_(entry.topup_order_id == oid, entry.entry_type == "topup"))
+        .outerjoin(
+            tx,
+            and_(
+                tx.order_id == oid,
+                *(
+                    (tx.customer_id.in_(companies), tx.merchant.in_(merchants))
+                    if owner
+                    else (legacy_only(),)
+                ),
+            ),
+        )
+        .outerjoin(
+            order,
+            and_(
+                order.id == oid,
+                *(
+                    (order.id.in_(allowed), order.customer_id.in_(companies))
+                    if owner
+                    else (legacy_only(),)
+                ),
+            ),
+        )
+        .outerjoin(
+            entry,
+            and_(
+                entry.topup_order_id == oid,
+                entry.entry_type == "topup",
+                *((entry.customer_id.in_(companies),) if owner else (legacy_only(),)),
+            ),
+        )
         .where(or_(tx.paid_at.is_(None), tx.status != "paid", in_range(tx.paid_at)))
         .order_by(oid, entry.id)
     )
@@ -127,6 +177,11 @@ async def reconcile_payments(
         select(original.topup_order_id, entry.id, entry.amount_micro)
         .join(original, original.id == entry.reverses_entry_id)
         .where(
+            *(
+                (entry.customer_id.in_(companies), original.customer_id == entry.customer_id)
+                if owner
+                else (legacy_only(),)
+            ),
             entry.entry_type == "reversal",
             original.entry_type == "topup",
             in_range(entry.created_at),

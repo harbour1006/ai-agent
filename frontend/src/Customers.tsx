@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { Alert, Button, Empty, Form, Input, Modal, Pagination, Result, Select, Spin, Tag, Typography } from 'antd'
-import { api, ApiError, type User } from './api'
+import { api, ApiError, hasFunds, hasReports, type User } from './api'
 import layout from './Management.module.css'
 import s from './Customers.module.css'
 
@@ -80,7 +80,7 @@ function Create({ close, back }: { close: () => void; back: string }) {
 }
 
 function Directory({ user }: { user: User }) {
-  const business = user.business_open === true
+  const business = user.business_open === true && hasFunds(user)
   const [params, setParams] = useSearchParams()
   const q = params.get('q') || ''
   const status = params.get('status') || ''
@@ -101,7 +101,7 @@ function Directory({ user }: { user: User }) {
   }
   return <section className={layout.page}>
     <div className={layout.heading}>
-      <div><h1>客户管理</h1><p>{business ? '按客户主体查看当前余额、服务状态与用量。' : user.directory_open ? '仅获准企业可使用本机假上游。测试账户与经营资金隔离。' : '仅显示本租户的客户。演练期间不开放资金、用量和模型调用。'}</p></div>
+      <div><h1>客户管理</h1><p>{business ? '按客户主体查看当前余额与服务状态。' : user.funds_open ? '企业账户相互独立，余额及冻结请到资金管理查看。' : user.directory_open ? '仅获准企业可使用本机假上游。测试账户与经营资金隔离。' : '仅显示本租户的客户。演练期间不开放资金、用量和模型调用。'}</p></div>
       {writable(user) && <Button type="primary" icon={<PlusOutlined />} onClick={() => update('create', '1')}>新建客户</Button>}
     </div>
     <div className={layout.panel}>
@@ -119,7 +119,7 @@ function Directory({ user }: { user: User }) {
             <thead><tr>{['客户名称 / ID', '状态', ...(business ? ['余额（元）', '冻结（元）', '可用余额（元）'] : []), '创建时间'].map(title => <th key={title}>{title}</th>)}</tr></thead>
             <tbody>{list.data.items.map(row => <tr key={row.id}>
               <td><Link to={`${path}/${row.id}`} state={{ back }}>{row.name}</Link><Identifier id={row.id} /></td>
-              <td><Status status={row.status} /></td>{business && <><td>{row.balance}</td><td>{row.reserved}</td><td>{row.available}</td></>}<td>{time(row.created_at)}</td>
+              <td><Status status={row.status} /></td>{business && <><td>{row.balance ?? '未知'}</td><td>{row.reserved ?? '未知'}</td><td>{row.available ?? '未知'}</td></>}<td>{time(row.created_at)}</td>
             </tr>)}</tbody>
           </table>
         </div>}
@@ -188,13 +188,13 @@ function Summary({ data: u }: { data: Usage }) {
 }
 
 function Detail({ user, id }: { user: User; id: string }) {
-  const business = user.business_open === true
+  const business = user.business_open === true && hasFunds(user)
   const { state } = useLocation()
   const [range, setRange] = useState('')
   const [invalid, setInvalid] = useState(false)
   const prefix = ['operations', user.id, 'customer', id]
   const detail = useQuery({ queryKey: prefix, queryFn: () => api<Customer>(`${base}/${id}`), retry: false })
-  const usage = useQuery({ queryKey: [...prefix, 'usage', range], enabled: business && detail.isSuccess, retry: false,
+  const usage = useQuery({ queryKey: [...prefix, 'usage', range], enabled: hasReports(user) && detail.isSuccess, retry: false,
     queryFn: () => api<Usage>(`${base}/${id}/usage${range}`) })
   const row = detail.data
   return <section className={layout.page}>
@@ -202,7 +202,7 @@ function Detail({ user, id }: { user: User; id: string }) {
       <Link to={path + (state?.back ?? '')}><ArrowLeftOutlined /> 返回客户列表</Link>
       <Button icon={<ReloadOutlined />} loading={detail.isFetching || usage.isFetching} onClick={() => {
         void detail.refetch()
-        if (business && detail.isSuccess) void usage.refetch()
+        if (hasReports(user) && detail.isSuccess) void usage.refetch()
       }}>刷新</Button>
     </div>
     {detail.isError ? <Failure retry={() => void detail.refetch()} /> : !row ? <Spin /> : <>
@@ -211,18 +211,18 @@ function Detail({ user, id }: { user: User; id: string }) {
         <div className={layout.heading}>
           <div className={s.identity}><div className={s.title}><h1>{row.name}</h1><Status status={row.status} /></div>
             <Identifier id={row.id} /><p>创建于 {time(row.created_at)}（北京时间）</p></div>
-          {business && <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>}
+          {hasFunds(user) && <Link to={`/admin/funds?customer_id=${row.id}`}>查看资金账户</Link>}
           {writable(user) && <Service key={row.status} customer={row} business={business || !!user.directory_open} />}
         </div>
         {business && <dl className={s.balances}>
-          <div><dt>当前余额（元）</dt><dd>{row.balance}</dd></div>
-          <div><dt>冻结（元）</dt><dd>{row.reserved}</dd></div>
-          <div><dt>可用余额（元）</dt><dd>{row.available}</dd></div>
+          <div><dt>当前余额（元）</dt><dd>{row.balance ?? '未知'}</dd></div>
+          <div><dt>冻结（元）</dt><dd>{row.reserved ?? '未知'}</dd></div>
+          <div><dt>可用余额（元）</dt><dd>{row.available ?? '未知'}</dd></div>
         </dl>}
-        {!business && <p>{user.directory_open ? '仅限本机测试。正式经营资金、用量与订单未开放。' : '资金、用量与模型调用暂未开放。'}</p>}
+        {!hasFunds(user) && <p>{user.directory_open ? '仅限本机测试。正式经营资金、用量与订单未开放。' : '资金、用量与模型调用暂未开放。'}</p>}
       </section>
       {writable(user) && <AccessPolicy user={user} customer={row} />}
-      {business && <section className={`${layout.panel} ${s.card}`}>
+      {hasReports(user) && <section className={`${layout.panel} ${s.card}`}>
         <div className={layout.heading}><h2>用量与消费</h2>
           <form key={range || usage.data ? 'ready' : 'loading'} className={s.range} onSubmit={event => {
             event.preventDefault()

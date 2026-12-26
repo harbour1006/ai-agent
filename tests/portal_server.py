@@ -289,6 +289,32 @@ async def seed_cd(url, password, folder):
     return Exercise(allowed, folder, uuid4())
 
 
+async def seed_ef(url, password, folder):
+    from pydantic import SecretStr
+
+    from app.core.operating import Operating
+    from app.db.models import Merchant, OperatingScope, PurchasePermit
+
+    await seed_cd(url, password, folder)
+    signers = {}
+    engine = create_engine(url)
+    try:
+        async with create_session_factory(engine).begin() as db:
+            scopes = dict(
+                (await db.execute(select(PurchasePermit.tenant_id, PurchasePermit.subject))).all()
+            )
+            for tid, subject in scopes.items():
+                db.add(OperatingScope(tenant_id=tid, subject=subject))
+                await db.flush()
+                identity = uuid4().hex
+                db.add(Merchant(tenant_id=tid, identity=identity, version=1))
+                signers[tid, identity, 1] = SecretStr(secrets.token_hex(32))
+    finally:
+        await engine.dispose()
+    os.environ["MOCK_PAYMENT_ENABLED"] = "true"
+    return Operating(scopes, signers)
+
+
 def enable_manual_grants(root: Path) -> None:
     """Opt-in Linux demo only. The local operator owns both the directory and process."""
     if root.is_symlink() or root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
@@ -430,7 +456,10 @@ if __name__ == "__main__":
                 raise RuntimeError("catalog import failed")
             asyncio.run(seed_demo(url))
             exercise = None
-            if os.environ.get("PORTAL_EXERCISE") == "cd":
+            ef = os.environ.get("PORTAL_EXERCISE") == "ef"
+            if ef:
+                exercise = asyncio.run(seed_ef(url, password, folder))
+            elif os.environ.get("PORTAL_EXERCISE") == "cd":
                 exercise = asyncio.run(seed_cd(url, password, folder))
             elif os.environ.get("PORTAL_EXERCISE") == "seed":
                 asyncio.run(seed_exercises(url, password))
@@ -440,7 +469,7 @@ if __name__ == "__main__":
                 _env_file=None,
                 database_url=url,
                 web_origin=f"http://127.0.0.1:{15174 if ALTERNATE else 15173}",
-                settlement_journal_path=Path(folder) / "journal",
+                settlement_journal_path=Path(folder) / ("ef-settlement.jsonl" if ef else "journal"),
             )
 
             # Advance only the in-memory admission window, never payments or session time.

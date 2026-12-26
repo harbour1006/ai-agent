@@ -317,10 +317,10 @@ class Management:
         if self.web:
             details["allowed_models"] = allowed_models
         if exercise:
-            from app.db.models import ExerciseKey
+            from app.core.directory import key_type
 
             self.session.add(
-                ExerciseKey(key_id=key.id, tenant_id=self.owner, customer_id=customer_id)
+                key_type(self.session)(key_id=key.id, tenant_id=self.owner, customer_id=customer_id)
             )
         self._audit("key.issue", "key", key.id, details)
         return key, new.plaintext
@@ -613,12 +613,64 @@ async def _change_balance(
 class BalanceRepository:
     """Money operations. Every balance change and its ledger entry share one transaction."""
 
-    def __init__(self, sessions: async_sessionmaker) -> None:
+    def __init__(self, sessions: async_sessionmaker, *, owners=frozenset()) -> None:
         self._sessions = sessions
+        self.owners = owners
 
-    async def hold(self, request_id: str, customer_id: uuid.UUID, amount_micro: int) -> HoldResult:
+    def scope(self, active):
+        if not self.owners:
+            return tenancy.legacy_scope(active=active)
+        from app.db.models import OperatingScope, Tenant
+
+        q = (
+            select(Tenant.id)
+            .join(OperatingScope, OperatingScope.tenant_id == Tenant.id)
+            .where(Tenant.id.in_(self.owners), Tenant.onboarded)
+        )
+        return q.where(Tenant.status == "active") if active else q
+
+    async def hold(
+        self, request_id: str, customer_id: uuid.UUID, amount_micro: int, *, snapshot=None
+    ) -> HoldResult:
         """Reserve ``amount_micro`` if the available balance covers it (one atomic UPDATE)."""
         async with self._sessions.begin() as session:
+            if self.owners:
+                from app.db.models import RequestScope
+
+                if (
+                    not snapshot
+                    or uuid.UUID(snapshot["owner"]) not in self.owners
+                    or amount_micro < 0
+                ):
+                    raise ValueError("scope mismatch")
+                tid = uuid.UUID(snapshot["owner"])
+                if not await session.scalar(
+                    select(Customer.id)
+                    .where(
+                        Customer.id == customer_id,
+                        Customer.tenant_id == tid,
+                        Customer.status == "active",
+                    )
+                    .with_for_update(read=True)
+                ):
+                    raise ValueError("inactive customer")
+                snapshot = {
+                    **snapshot,
+                    "environment": "demo",
+                    "purpose": "enterprise" if tid != tenancy.binding() else "self",
+                    "reserved_micro": amount_micro,
+                }
+                session.add(
+                    RequestScope(
+                        request_id=request_id,
+                        tenant_id=tid,
+                        customer_id=customer_id,
+                        subject=session.info["operating"].subjects[tid],
+                        key_id=uuid.UUID(snapshot["key"]),
+                        snapshot=snapshot,
+                    )
+                )
+                await session.flush()
             result = await session.execute(
                 update(CustomerBalance)
                 .where(
@@ -645,6 +697,8 @@ class BalanceRepository:
                 available = (
                     0 if current is None else (current.balance_micro - current.reserved_micro)
                 )
+                if self.owners:
+                    await session.rollback()
                 return HoldResult(False, available)
             session.add(
                 BalanceHold(
@@ -676,6 +730,70 @@ class BalanceRepository:
                     )
                 ):
                     raise ValueError("settlement scope mismatch")
+                if self.owners:
+                    from app.core.billing import to_micro
+                    from app.db.models import RequestScope
+
+                    anchor = await session.get(RequestScope, request_id)
+                    if (
+                        not anchor
+                        or anchor.customer_id != customer_id
+                        or anchor.key_id != usage_values["key_id"]
+                        or to_micro(usage_values["amount"]) != charge_micro
+                    ):
+                        raise ValueError("settlement mismatch")
+                    from app.db.models import Dispatch
+
+                    if charge_micro and not await session.get(Dispatch, request_id):
+                        raise ValueError("charge without verified dispatch")
+                    snap = anchor.snapshot
+                    hold = await session.get(BalanceHold, request_id)
+                    if (
+                        not hold
+                        or hold.status == HOLD_RELEASED
+                        or hold.amount_micro != snap["reserved_micro"]
+                        or snap["environment"] != "demo"
+                        or str(anchor.tenant_id) != snap["owner"]
+                    ):
+                        raise ValueError("unknown hold")
+                    if (
+                        str(usage_values.get("sale_version_id")) != snap["sale"]
+                        or str(usage_values.get("cost_version_id")) != snap["cost"]
+                        or usage_values["model"].lower() != snap["model"]
+                        or usage_values.get("channel_id") != snap["channel"]
+                        or usage_values.get("config_revision") != snap["revision"]
+                        or (
+                            usage_values.get("sent_model")
+                            and usage_values["sent_model"].lower() != snap["sent_model"].lower()
+                        )
+                        or any(Decimal(v) != usage_values[k] for k, v in snap["prices"].items())
+                    ):
+                        raise ValueError("snapshot mismatch")
+                    prior = await session.scalar(
+                        select(UsageRecord).where(UsageRecord.request_id == request_id)
+                    )
+                    if prior:
+                        if (
+                            prior.customer_id != customer_id
+                            or prior.key_id != anchor.key_id
+                            or prior.amount != usage_values["amount"]
+                            or prior.sale_version_id != usage_values["sale_version_id"]
+                            or prior.cost_version_id != usage_values["cost_version_id"]
+                            or any(
+                                getattr(prior, field) != usage_values[field]
+                                for field in (
+                                    "cost_amount",
+                                    "model",
+                                    "prompt_tokens",
+                                    "completion_tokens",
+                                    "cached_tokens",
+                                    "outcome",
+                                    "usage_source",
+                                )
+                            )
+                        ):
+                            raise ValueError("conflicting replay")
+                        return SettleResult(0, None, True)
                 now = utcnow()
                 closed = await session.execute(
                     update(BalanceHold)
@@ -707,21 +825,19 @@ class BalanceRepository:
                 session.add(UsageRecord(**usage_values))
         except IntegrityError:
             # A previous attempt may have committed (e.g. the connection dropped after COMMIT).
-            if await self._usage_record_exists(request_id, customer_id, usage_values["key_id"]):
+            if not self.owners and await self._usage_record_exists(
+                request_id, customer_id, usage_values["key_id"]
+            ):
                 return SettleResult(0, None, already_settled=True)
             raise
         return SettleResult(charge_micro, balance_after)
 
-    @staticmethod
-    def _legacy_customers(session: AsyncSession, *, active: bool):
+    def _legacy_customers(self, session: AsyncSession, *, active: bool):
         if not tenancy.isolated(session.get_bind().engine.url):
             raise NotFoundError("business scope unavailable")
-        return select(Customer.id).where(
-            Customer.tenant_id.in_(tenancy.legacy_scope(active=active))
-        )
+        return select(Customer.id).where(Customer.tenant_id.in_(self.scope(active)))
 
-    @staticmethod
-    def _original_hold(request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID):
+    def _original_hold(self, request_id: str, customer_id: uuid.UUID, key_id: uuid.UUID):
         return (
             select(BalanceHold.request_id)
             .join(Customer, Customer.id == BalanceHold.customer_id)
@@ -731,7 +847,7 @@ class BalanceRepository:
                 Customer.id == customer_id,
                 ApiKey.id == key_id,
                 ApiKey.tenant_id == Customer.tenant_id,
-                Customer.tenant_id.in_(tenancy.legacy_scope(active=False)),
+                Customer.tenant_id.in_(self.scope(False)),
             )
         )
 
@@ -745,6 +861,17 @@ class BalanceRepository:
             match = self._original_hold(request_id, customer_id, key_id)
             if not await session.scalar(match):
                 return False
+            if self.owners:
+                from app.db.models import RequestScope
+
+                evidence = await session.get(RequestScope, request_id)
+                if (
+                    not evidence
+                    or evidence.key_id != key_id
+                    or evidence.customer_id != customer_id
+                    or evidence.tenant_id not in self.owners
+                ):
+                    return False
             previous = (
                 await session.execute(
                     select(UsageRecord.customer_id, UsageRecord.key_id).where(
@@ -769,6 +896,19 @@ class BalanceRepository:
     async def release_hold(self, request_id: str) -> int:
         """Release a hold still held (no charge). Returns the released amount (0 if none)."""
         async with self._sessions.begin() as session:
+            if self.owners:
+                from app.db.models import Dispatch, RequestScope
+
+                anchor = await session.get(RequestScope, request_id)
+                hold = await session.get(BalanceHold, request_id, with_for_update=True)
+                if (
+                    not anchor
+                    or not hold
+                    or anchor.tenant_id not in self.owners
+                    or anchor.customer_id != hold.customer_id
+                    or await session.get(Dispatch, request_id)
+                ):
+                    return 0
             result = await session.execute(
                 update(BalanceHold)
                 .where(
@@ -807,7 +947,12 @@ class BalanceRepository:
 
     async def reverse(self, entry_id: uuid.UUID, reason: str, operator: str) -> LedgerEntry:
         async with self._sessions.begin() as session:
-            original = await session.get(LedgerEntry, entry_id)
+            original = await session.scalar(
+                select(LedgerEntry).where(
+                    LedgerEntry.id == entry_id,
+                    LedgerEntry.customer_id.in_(self._legacy_customers(session, active=True)),
+                )
+            )
             if original is None:
                 raise NotFoundError(f"ledger entry {entry_id} not found")
             return await post_manual(
@@ -845,14 +990,20 @@ class BalanceRepository:
 
     async def _verify(self, *, full_inventory: bool) -> list[BalanceMismatch]:
         """balance == sum(ledger) and reserved == sum(held holds), for every customer."""
+        if not full_inventory:
+            tenants = select(Customer.id).where(Customer.tenant_id.in_(self.scope(True)))
         ledger_sum = (
             select(LedgerEntry.customer_id, func.sum(LedgerEntry.amount_micro).label("total"))
+            .where(*(() if full_inventory else (LedgerEntry.customer_id.in_(tenants),)))
             .group_by(LedgerEntry.customer_id)
             .subquery()
         )
         held_sum = (
             select(BalanceHold.customer_id, func.sum(BalanceHold.amount_micro).label("total"))
-            .where(BalanceHold.status == HOLD_HELD)
+            .where(
+                BalanceHold.status == HOLD_HELD,
+                *(() if full_inventory else (BalanceHold.customer_id.in_(tenants),)),
+            )
             .group_by(BalanceHold.customer_id)
             .subquery()
         )
@@ -868,6 +1019,17 @@ class BalanceRepository:
             .outerjoin(held_sum, held_sum.c.customer_id == CustomerBalance.customer_id)
         )
         async with self._sessions() as session:
+            missing = (
+                select(Customer.id)
+                .outerjoin(CustomerBalance, CustomerBalance.customer_id == Customer.id)
+                .where(CustomerBalance.customer_id.is_(None))
+            )
+            if not full_inventory:
+                missing = missing.where(
+                    Customer.id.in_(self._legacy_customers(session, active=True))
+                )
+            if await session.scalar(missing.limit(1)):
+                raise LedgerError("missing balance account")
             if not full_inventory:
                 stmt = stmt.where(
                     CustomerBalance.customer_id.in_(self._legacy_customers(session, active=True))
@@ -900,9 +1062,18 @@ async def post_manual(
     """Caller owns the transaction. Serialize CLI and web reversals on the balance row."""
     if not amount_micro or not -(2**63) <= amount_micro < 2**63:
         raise LedgerError("amount must not be zero or out of range")
+    owner = tenancy.operating_owner.get()
+    if owner is None:
+        # Historical 0011/0013 rehearsal copies have no EF tables. verified()
+        # refuses mixed operating copies and requires an isolated legacy binding.
+        owner = await tenancy.verified(session)
+        if not owner:
+            raise NotFoundError("customer not found")
+    elif not await session.scalar(tenancy.tenant_scope(owner).with_for_update(read=True)):
+        raise NotFoundError("customer not found")
     if not await session.scalar(
         select(Customer.id)
-        .where(Customer.id == customer_id, Customer.tenant_id.in_(tenancy.legacy_scope()))
+        .where(Customer.id == customer_id, Customer.tenant_id == owner)
         .with_for_update(read=True)
     ):
         raise NotFoundError("customer not found")

@@ -30,25 +30,32 @@ class Route(catalog.Snapshot):
     model_uuid: UUID
 
 
+def grant_type(db):
+    from app.db.models import FundsGrant
+
+    return FundsGrant if db.info.get("operating") else TestGrant
+
+
+def key_type(db):
+    from app.db.models import OperatingKey
+
+    return OperatingKey if db.info.get("operating") else ExerciseKey
+
+
 async def confirmed(db, owner, policy):
     if not policy or policy.tenant_id != owner:
         return False
-    grant = await db.get(TestGrant, policy.customer_id)
+    grant = await db.get(grant_type(db), policy.customer_id)
     return bool(grant and grant.tenant_id == owner and grant.revision == policy.revision)
 
 
 async def purpose(db, owner, ids):
-    return set(
-        await db.scalars(
-            select(ExerciseKey.key_id).where(
-                ExerciseKey.tenant_id == owner, ExerciseKey.key_id.in_(ids)
-            )
-        )
-    )
+    k = key_type(db)
+    return set(await db.scalars(select(k.key_id).where(k.tenant_id == owner, k.key_id.in_(ids))))
 
 
 async def advance(db, cid):
-    grant = await db.get(TestGrant, cid)
+    grant = await db.get(grant_type(db), cid)
     if grant:
         grant.epoch += 1
 
@@ -276,7 +283,7 @@ async def lookup(db, digest):
     from app.db.repo import Principal
 
     runtime = db.info["exercise"]
-    k, c, t, g, x, policy = ApiKey, Customer, Tenant, TestGrant, ExerciseKey, CustomerPolicy
+    k, c, t, g, x, policy = ApiKey, Customer, Tenant, grant_type(db), key_type(db), CustomerPolicy
     row = (
         await db.execute(
             select(k, policy, g.epoch, t.revision)
@@ -377,6 +384,7 @@ async def scoped_routes(request, principal, *, include_disabled=False):
 def hold_snapshot(principal, route):
     return dict(
         owner=str(route.tenant),
+        channel=route.billing_metadata["channel_id"],
         key=str(principal.key_id),
         model=route.id.lower(),
         model_uuid=str(route.model_uuid),
@@ -404,7 +412,7 @@ def hold_snapshot(principal, route):
     )
 
 
-async def final_credential(runtime, principal, route):
+async def final_credential(runtime, principal, route, request_id):
     """Linearization point: reauthorize under the same lock used by management writes."""
     from app.core.auth import invalid_api_key
     from app.core.invitations import lock_admin
@@ -433,6 +441,8 @@ async def final_credential(runtime, principal, route):
                 or service.url != route.upstream_url
             ):
                 raise catalog.unavailable()
+            if db.info.get("operating"):
+                await runtime.dispatch(db, request_id, principal)
             return service.credential(p, ref)
     except SQLAlchemyError:
         raise catalog.unavailable() from None

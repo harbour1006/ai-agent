@@ -153,5 +153,5 @@ it('maps invalid snapshot errors', async () => {
   fireEvent.click(screen.getByRole('button', { name: '核对并录入' }))
   await screen.findByRole('dialog')
   fireEvent.click(screen.getByRole('button', { name: '确认录入' }))
-  expect(await screen.findByText('观测时间不能晚于当前时间')).toBeVisible()
+  await waitFor(() => expect(screen.getByText('观测时间不能晚于当前时间')).toBeVisible())
 })

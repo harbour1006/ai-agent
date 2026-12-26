@@ -57,8 +57,13 @@ class Approval(BaseModel, extra="forbid", str_strip_whitespace=True):
             raise ValueError
 
 
-def inventory(db, args, source, *, cd=False):
-    report = scan_tables(db, "0011" if cd else "0010", TABLES)
+def inventory(db, args, source, *, cd=False, ef=False):
+    if ef:
+        from scripts.mt_cd import ADDED
+
+        report = scan_tables(db, "0013", TABLES | ADDED)
+    else:
+        report = scan_tables(db, "0011" if cd else "0010", TABLES)
     risks = report["risks"]
     del risks["unmapped_customers"], risks["unmapped_users"]
     checks = {
@@ -112,6 +117,22 @@ def inventory(db, args, source, *, cd=False):
         checks["unknown_model"] = """SELECT count(*) FROM gateway_models m
             JOIN model_channels c ON m.channel_id=c.id WHERE m.account<>c.account
             OR c.account<>'default' OR c.id<>'moma' OR m.gate_group<>'deepseek-v4.1-flash'"""
+    if ef:
+        checks["unbound"] = """SELECT count(*) FROM customers x LEFT JOIN purchase_permits p
+            ON p.tenant_id=x.tenant_id WHERE p.tenant_id IS NULL"""
+        checks["wrong_callback"] = """SELECT count(*) FROM payment_callbacks p
+          LEFT JOIN topup_orders o ON p.order_id=o.id
+          WHERE p.order_id IS NOT NULL AND p.result IN ('credited','duplicate')
+          AND (NOT p.verified OR o.id IS NULL OR o.transaction_id IS NULL
+          OR p.transaction_id IS NULL OR p.transaction_id<>o.transaction_id)"""
+        checks["wrong_purpose"] = """SELECT count(*) FROM exercise_keys e JOIN api_keys k
+            ON k.id=e.key_id WHERE k.customer_id<>e.customer_id OR k.tenant_id<>e.tenant_id"""
+        checks["unmatched_orders"] = """SELECT count(*) FROM topup_orders o
+          LEFT JOIN mock_payment_transactions tx ON tx.order_id=o.id
+          LEFT JOIN ledger_entries l ON l.topup_order_id=o.id WHERE tx.order_id IS NULL
+          OR (o.status='paid' AND (l.id IS NULL OR l.amount_micro<>o.amount_micro
+          OR tx.status<>'paid' OR o.transaction_id<>tx.transaction_id))
+          OR (o.status<>'paid' AND (l.id IS NOT NULL OR tx.status='paid'))"""
     for label, sql in checks.items():
         risks[label] = db.scalar(text(sql))
     if db.dialect.name == "postgresql":
@@ -148,6 +169,25 @@ def inventory(db, args, source, *, cd=False):
                 if db.dialect.name == "postgresql":
                     trigger += "_" + name
                 required.add((name, trigger))
+    if ef:
+        for table in (
+            "purchase_permits",
+            "credential_refs",
+            "purchase_bindings",
+            "tenant_directories",
+            "tenant_models",
+            "tenant_prices",
+            "exercise_grants",
+            "exercise_keys",
+        ):
+            for action in ("insert", "update", "delete"):
+                if (
+                    action == "delete"
+                    and table != "tenant_prices"
+                    and (db.dialect.name != "postgresql" or table == "tenant_directories")
+                ):
+                    continue
+                required.add((table, f"cd_{table}_{action}"))
     risks["missing_identity_guards"] = len(required - actual)
     digest = journal_digest(args.journal)
     pending, damaged = SettlementJournal(args.journal).load(inspect_only=True)

@@ -2,43 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { backend } from './local'
 
-const model = 'shared-flash'
-
-async function login(page: Page, login: string, password = process.env.E2E_PASS!) {
-  await page.goto('/login')
-  await page.getByLabel('用户名或邮箱').fill(login)
-  await page.locator('input[type=password]').fill(password)
-  await page.getByRole('button',{name:'登录'}).click()
-  await expect(page.getByRole('heading',{name:/^(租户工作区|客户工作区|租户管理)$/})).toBeVisible()
-}
-
-async function picture(page: Page, name: string) {
-  for (const width of [1360,390]) {
-    await page.setViewportSize({width,height:860})
-    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
-    if (process.env.MT_SCREEN_DIR) await page.screenshot({path:`${process.env.MT_SCREEN_DIR}/${name}-${width}.png`,animations:'disabled',fullPage:true,
-      mask:[page.locator('header > div:has(.ant-avatar)'),page.locator('main small').filter({hasText:/请求 ID/})]})
-  }
-  await page.setViewportSize({width:1360,height:860})
-}
-
-async function purchase(page: Page, label: string, version?: number) {
-  await page.getByRole('button',{name:label,exact:true}).click()
-  const dialog=page.getByRole('dialog')
-  if (version) await dialog.getByText(`版本 ${version}`,{exact:true}).click()
-  await dialog.getByLabel('变更原因').fill('本机核验')
-  await dialog.getByText('已核对目标和操作影响').click()
-  await dialog.getByText('确认'+label,{exact:true}).click()
-  await expect(dialog).toHaveCount(0)
-}
-
-async function submitCatalog(page: Page) {
-  const dialog=page.getByRole('dialog')
-  await dialog.getByLabel('变更原因').fill('独立演练')
-  await dialog.getByText('预览变更').click()
-  await dialog.getByText('确认提交').click()
-  await expect(dialog).toHaveCount(0)
-}
+import { login, model, picture, purchase, publish, invite, issue } from './tenant-helpers'
 
 async function setup(page: Page, side: 'a'|'b', sale: string[]) {
   await login(page,`exercise-${side}`)
@@ -50,23 +14,8 @@ async function setup(page: Page, side: 'a'|'b', sale: string[]) {
   await purchase(page,'启用渠道')
   await expect(page.getByText('已启用 · 已就绪',{exact:true})).toBeVisible()
   if (side==='a') await picture(page,'procurement')
-  await page.getByRole('link',{name:'模型管理'}).click()
-  await expect(page.getByText('暂无模型',{exact:true})).toBeVisible()
-  await page.getByText('新建模型',{exact:true}).click()
+  await publish(page, sale)
   const dialog=page.getByRole('dialog')
-  await dialog.getByLabel(/对外 ID/).fill(model)
-  await dialog.getByLabel('展示名称').fill('同名测试模型')
-  await dialog.getByLabel(/默认输出上限/).fill('2048')
-  for (const [i,name] of ['输入','缓存','输出'].entries()) {
-    await dialog.getByLabel(`售价 · ${name}`).fill(sale[i])
-    await dialog.getByLabel(`成本 · ${name}`).fill(['2','0.04','8'][i])
-  }
-  await submitCatalog(page)
-  await page.getByRole('article').getByText('上架',{exact:true}).click()
-  await submitCatalog(page)
-  await expect(page.getByText('已上架',{exact:true})).toBeVisible()
-  await page.getByRole('link',{name:'价格管理'}).click()
-  await expect(page.locator('tbody tr').first().locator('td')).toHaveText(sale)
   if (side==='a') await picture(page,'tenant-prices')
   await page.getByRole('link',{name:'客户管理'}).click()
   await page.getByRole('link',{name:side==='a'?'甲方一企':'乙方一企'}).click()
@@ -77,15 +26,7 @@ async function setup(page: Page, side: 'a'|'b', sale: string[]) {
   await dialog.getByRole('button',{name:'预览变更'}).press('Enter')
   await dialog.getByRole('button',{name:'确认保存策略'}).press('Enter')
   await expect(page.getByText(/测试策略已复核/)).toBeVisible()
-  await page.getByText('邀请登录').click()
-  const employee=`test-member-${side}`
-  await page.getByPlaceholder('不含 @').fill(employee)
-  await page.getByPlaceholder('用作登录账号，不会自动发信').fill(employee+'@example.org')
-  await page.getByPlaceholder('账号持有人的姓名或称呼').fill('演练成员')
-  await page.getByText('生成邀请链接').click()
-  const link=await page.getByRole('textbox',{name:'一次性链接',exact:true}).inputValue()
-  await page.getByText('完成',{exact:true}).click()
-  return {link, employee}
+  return invite(page, `test-member-${side}`)
 }
 
 async function verify(page:Page, member:{link:string;employee:string}, price:string, micro:number, balance:string) {
@@ -101,13 +42,7 @@ async function verify(page:Page, member:{link:string;employee:string}, price:str
   await expect(page.getByRole('cell',{name:price,exact:true})).toBeVisible()
   await expect(page.locator('main').getByText(/成本|上游账号|凭据版本/)).toHaveCount(0)
   await page.getByRole('link',{name:'API Key 管理'}).click()
-  await page.getByText('创建 Key',{exact:true}).click()
-  await page.getByLabel('Key 名称').fill('核价演练')
-  await page.getByRole('dialog').getByText(model,{exact:true}).click()
-  await page.getByRole('button',{name:'确认创建'}).press('Enter')
-  const plaintext=await page.getByTestId('issued-key').innerText()
-  await page.getByText('我已安全保存').click()
-  await page.getByRole('button',{name:'确认关闭'}).press('Enter')
+  const plaintext=await issue(page)
   await expect(page.getByText('本机测试用途')).toBeVisible()
   const headers={Authorization:`Bearer ${plaintext}`,'Content-Type':'application/json'}
   const list=await fetch(`${backend}/v1/models`,{headers,redirect:'error'})

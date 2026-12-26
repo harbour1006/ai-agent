@@ -23,6 +23,7 @@ def register_operations(groups):
     run = commands.add_parser("run")
     run.add_argument("--date", type=date.fromisoformat, help="Beijing day (default yesterday)")
     run.add_argument("--file", type=Path)
+    run.add_argument("--confirm-source", action="store_true")
     run.add_argument("--operator", required=True)
     commands.add_parser("show").add_argument("run_id", type=UUID)
     review = commands.add_parser("review")
@@ -39,7 +40,22 @@ async def run_operation(args, url):
     configure_logging()
     engine = None
     try:
-        settings = OperationsSettings(database_url=url)
+        from app.core.tenancy import operating_owner
+
+        if operating_owner.get():
+            import os
+
+            settings = OperationsSettings(
+                _env_file=None,
+                database_url=url,
+                alert_webhook_url=None,
+                model_config_source="database",
+                mock_payment_enabled=True,
+                upstream_low_balance_threshold=os.environ.get("MT_EF_LOW_THRESHOLD"),
+                reconciliation_inbox=Path(os.environ.get("MT_EF_INBOX", "var/reconciliation/ef")),
+            )
+        else:
+            settings = OperationsSettings(database_url=url)
         engine = create_engine(url)
         sessions = create_session_factory(engine)
         if args.group != "reconcile":

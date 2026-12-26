@@ -4,6 +4,7 @@ import { api, ApiError, type User } from './api'
 
 export type Page<T> = { items: T[]; total: number; page: number; page_size: number; completed?: number }
 export type Key = {
+  ef_callable?: boolean
   exercise_callable?: boolean
   id: string; name: string; masked_key: string; status: 'active' | 'revoked'; allowed_models: string[]
   rpm_limit: number; concurrency_limit: number; created_at: string; last_used_at: string | null; revoked_at: string | null
@@ -63,7 +64,7 @@ export function useSubmit(prefix = 'console') {
           return
         }
         if (e.code === 'forbidden') {
-          setError('无权保存该企业的策略。请核对租户管理员身份；本机核价仅开放给预置的甲方一企、甲方二企、乙方一企。')
+          setError('无权保存该企业的策略。请核对租户管理员身份和企业许可。仅 CD 核价模式限定为预置的甲方一企、甲方二企、乙方一企。')
           return
         }
         if (e.code === 'csrf_failed') {

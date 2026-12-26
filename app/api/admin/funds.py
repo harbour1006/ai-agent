@@ -44,7 +44,12 @@ SH = overview.BEIJING
 
 
 def mock(request):
-    return request.app.state.proxy.settings.mock_payment_enabled
+    from app.core.tenancy import operating_owner
+
+    runtime = request.app.state.operating
+    return request.app.state.proxy.settings.mock_payment_enabled and (
+        not runtime or operating_owner.get() in runtime.active
+    )
 
 
 class History(BaseModel, extra="forbid"):
@@ -150,11 +155,17 @@ async def ledger_items(db, rows, actor):
             for i, d in await db.execute(query)
             if d.get("source") in ("web", "cli")
         }
-    return [funds.ledger_item(e, r, finance, sources.get(str(e.id))) for e, r in rows]
+    items = [funds.ledger_item(e, r, finance, sources.get(str(e.id))) for e, r in rows]
+    if actor.funds_open and not finance:
+        for item in items:
+            item.pop("request_id", None)
+    return items
 
 
 @router.get("/ledger")
 async def ledger(request: Request, actor: Reader, params: Annotated[LedgerFilters, Query()]):
+    if actor.funds_open and actor.role == "operator" and params.request_id:
+        raise forbidden()
     e = LedgerEntry
     query = params.window(
         ledger_query(), e.created_at, params.entry_id or params.order_id or params.request_id
@@ -184,6 +195,8 @@ async def ledger_detail(request: Request, actor: Reader, entry_id: UUID):
 
 @router.get("/holds")
 async def holds(request: Request, actor: Reader, params: Annotated[HoldFilters, Query()]):
+    if actor.funds_open and actor.role == "operator" and params.request_id:
+        raise forbidden()
     h = BalanceHold
     query = params.window(
         select(h).where(h.customer_id.in_(admin_queries.legacy_enterprises())),
@@ -219,6 +232,10 @@ async def holds(request: Request, actor: Reader, params: Annotated[HoldFilters, 
                     recovery=recovery,
                 )
             )
+        if actor.funds_open and actor.role == "operator":
+            for item in items:
+                item.pop("request_id", None)
+                item.pop("recovery", None)
         return page(params, total, items, mock(request))
 
 
@@ -358,7 +375,9 @@ async def callbacks(request: Request, actor: Reader, params: Annotated[CallbackF
     # Unknown notifications have no tenant evidence. Keep historical single-copy
     # diagnostics only until a second enterprise scope is present.
     mixed = select(Customer.id).where(Customer.tenant_id != actor.tenant_id).exists()
-    query = query.where(~mixed | TopupOrder.id.is_not(None))
+    query = query.where(
+        TopupOrder.id.is_not(None) if actor.funds_open else (~mixed | TopupOrder.id.is_not(None))
+    )
     if params.unlinked:
         query = query.where(TopupOrder.id.is_(None))
     if params.order_id:

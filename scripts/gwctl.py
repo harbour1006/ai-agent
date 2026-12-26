@@ -80,6 +80,7 @@ def _operator(value: str) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gwctl", description="Model gateway management")
     parser.add_argument("--tenant", dest="target_tenant", help="approved enterprise scope (code)")
+    parser.add_argument("--inventory", action="store_true", help="offline full inventory only")
     groups = parser.add_subparsers(dest="group", required=True)
 
     for name in ("mt-b-preflight", "mt-b-apply"):
@@ -94,11 +95,17 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             stage.add_argument("--dry-run", action="store_true", required=True)
 
-    for name in ("mt-c-register", "mt-cd-apply", "mt-cd-preflight"):
+    for name in (
+        "mt-c-register",
+        "mt-cd-apply",
+        "mt-cd-preflight",
+        "mt-ef-preflight",
+        "mt-ef-apply",
+    ):
         stage = groups.add_parser(name)
         if name != "mt-c-register":
             stage.add_argument("--journal", type=Path, required=True)
-        if name != "mt-cd-preflight":
+        if not name.endswith("preflight"):
             stage.add_argument("--manifest", type=Path, required=True)
             stage.add_argument("--approved-digest", required=True)
             stage.add_argument("--operator", type=_operator, required=True)
@@ -438,6 +445,10 @@ async def run_payments(args: argparse.Namespace, database_url: str | None) -> in
 
 async def main_async(argv: list[str] | None = None, database_url: str | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.group in ("mt-ef-apply", "mt-ef-preflight"):
+        from scripts.mt_ef import execute
+
+        return await execute(args, database_url)
     if args.group in ("mt-c-register", "mt-cd-apply", "mt-cd-preflight"):
         from scripts.mt_cd import execute
 
@@ -454,6 +465,16 @@ async def main_async(argv: list[str] | None = None, database_url: str | None = N
         from scripts.mt_preflight import run_preflight
 
         return await run_preflight(args, database_url)
+    if args.inventory or (
+        args.target_tenant
+        and args.group
+        in ("balance", "ledger", "payments", "report", "upstream", "audit", "reconcile")
+    ):
+        from scripts.ef_operations import dispatch
+
+        result = await dispatch(args, database_url)
+        if result is not None:
+            return result
     if args.target_tenant and args.group in ("topup", "payments", "user"):
         print("该命令不支持全局 --tenant", file=sys.stderr)
         return 1

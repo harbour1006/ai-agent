@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from uuid import UUID
 
@@ -11,6 +12,33 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.keys import KEY_PREFIX
 from app.db.models import Tenant, TestGrant, User
+
+# Bound only after authentication or by an explicit local task. Never used to
+# select a legacy credential or to authenticate a Key.
+operating_owner = ContextVar("operating_owner", default=None)
+
+
+def business_scope(*, active=True):
+    owner = operating_owner.get()
+    if owner is None:
+        from app.core.report_scope import legacy_only
+
+        return legacy_scope(active=active).where(legacy_only())
+    return tenant_scope(owner, active=active)
+
+
+def tenant_scope(owner, *, active=True):
+    from app.db.models import OperatingScope
+
+    if not owner:
+        raise ValueError("missing tenant scope")
+    stmt = (
+        select(Tenant.id)
+        .join(OperatingScope, OperatingScope.tenant_id == Tenant.id)
+        .where(Tenant.id == owner, Tenant.onboarded)
+    )
+    return stmt.where(Tenant.status == "active") if active else stmt
+
 
 STAFF = ("super_admin", "operator", "finance")
 
@@ -50,8 +78,15 @@ def legacy_scope(*, active=True):
 async def verified(db: AsyncSession, *, active=True) -> UUID | None:
     if not isolated(db.get_bind().engine.url):
         return None
-    # 0011 enforces that only this owner can have nonzero balances, orders,
-    # holds, ledger or usage. Enterprise and key inventory is scoped separately.
+    if not db.info.get("operating"):
+        from sqlalchemy import inspect
+
+        from app.db.models import OperatingScope
+
+        if await db.run_sync(
+            lambda s: inspect(s.connection()).has_table("operating_scopes")
+        ) and await db.scalar(select(OperatingScope.tenant_id).limit(1)):
+            return None
     return await db.scalar(legacy_scope(active=active))
 
 
@@ -86,9 +121,14 @@ async def rehearsal(db: AsyncSession, tenant: Tenant) -> tuple[str, ...] | None:
     if not os.environ.get("MT_B_TENANTS"):
         return None
     revision = await db.scalar(text("SELECT version_num FROM alembic_version"))
-    if revision not in ("0011", "0013"):
+    if revision not in ("0011", "0013", "0014", "0015"):
         return None
-    if revision == "0013" and await db.scalar(
+    if revision in ("0014", "0015"):
+        from app.db.models import OperatingScope
+
+        if await db.get(OperatingScope, tenant.id):
+            return None
+    if revision != "0011" and await db.scalar(
         select(TestGrant.customer_id).where(TestGrant.tenant_id == tenant.id).limit(1)
     ):
         return None
@@ -147,7 +187,7 @@ async def grant_ids(actor, request, db=None):
 
 def business_audit_scope(db: AsyncSession) -> str | None:
     # Only call for operations admitted by the single-business compatibility guard.
-    owner = binding()
+    owner = operating_owner.get() or binding()
     return str(owner) if owner and isolated(db.get_bind().engine.url) else None
 
 

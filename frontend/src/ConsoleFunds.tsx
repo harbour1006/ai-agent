@@ -117,7 +117,7 @@ function OrderDetail({id, close}: {id: string; close: () => void}) {
     <Read query={query}>{order => <OrderRow order={order} />}</Read>
   </Modal>
 }
-export function Orders({data}: {data: Summary}) {
+export function Orders({data}: {data: Pick<Summary,'name'|'mock_enabled'>}) {
   const [id, setId] = useState('')
   if (!data.mock_enabled) return <Alert type="info" showIcon message="在线充值暂未开放，请联系平台" />
   return <>

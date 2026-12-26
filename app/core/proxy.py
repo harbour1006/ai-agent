@@ -272,6 +272,35 @@ async def _handle(
         details = (
             {"snapshot": directory.hold_snapshot(principal, route)} if principal.tenant_id else {}
         )
+        if request.scope.get("app") and request.app.state.operating and not principal.tenant_id:
+            from app.core.tenancy import binding
+
+            meta = route.billing_metadata
+            details = {
+                "snapshot": dict(
+                    owner=str(binding()),
+                    key=str(principal.key_id),
+                    model=route.id.lower(),
+                    channel=meta["channel_id"],
+                    revision=meta["config_revision"],
+                    sale=str(meta["sale_version_id"]),
+                    cost=str(meta["cost_version_id"]),
+                    prices={
+                        k: str(getattr(route, k))
+                        for k in (
+                            "price_input",
+                            "price_cached",
+                            "price_output",
+                            "cost_input",
+                            "cost_cached",
+                            "cost_output",
+                        )
+                    },
+                    pool=route.gate_key,
+                    sent_model=route.upstream_model,
+                    default_max_tokens=route.default_max_tokens,
+                )
+            }
         held = await ctx.settler.hold(log.request_id, principal.customer_id, hold_micro, **details)
     except BaseException:
         admission.release()
@@ -372,7 +401,9 @@ async def _admit_and_forward(
 
     if principal.tenant_id:
         try:
-            credential = await directory.final_credential(ctx.exercise, principal, route)
+            credential = await directory.final_credential(
+                ctx.exercise, principal, route, log.request_id
+            )
         except GatewayError as exc:
             meter.outcome = metering.ROUTE_CHANGED
             return _reject(log, start, exc)
@@ -397,6 +428,29 @@ async def _admit_and_forward(
                 else GatewayError(404, "模型不可用", "invalid_request_error", "model_not_found")
             )
             return _reject(log, start, error)
+    if not principal.tenant_id and request.scope.get("app") and request.app.state.operating:
+        from app.core.invitations import lock_admin
+        from app.core.tenancy import binding
+        from app.db.models import ApiKey, Customer, Tenant
+
+        async with request.app.state.sessions.begin() as db:
+            await lock_admin(db)
+            tenant = await db.get(Tenant, binding(), with_for_update={"read": True})
+            company = await db.get(Customer, principal.customer_id, with_for_update={"read": True})
+            key = await db.get(ApiKey, principal.key_id, with_for_update={"read": True})
+            if (
+                not tenant
+                or tenant.status != "active"
+                or not company
+                or company.status != "active"
+                or not key
+                or key.status != "active"
+                or key.tenant_id != tenant.id
+                or key.customer_id != company.id
+            ):
+                meter.outcome = metering.ROUTE_CHANGED
+                return _reject(log, start, invalid_api_key())
+            await ctx.exercise.dispatch(db, log.request_id, principal)
     headers = build_upstream_headers(
         credential if principal.tenant_id else settings.upstream_keys()[route.upstream_account],
         request.headers,

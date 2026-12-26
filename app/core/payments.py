@@ -19,7 +19,7 @@ from app.config import Settings
 from app.core.alerts import Alerter
 from app.core.audit import record_audit
 from app.core.errors import GatewayError
-from app.core.tenancy import legacy_scope
+from app.core.tenancy import legacy_scope, tenant_scope
 from app.db.models import (
     LEDGER_TOPUP,
     ApiKey,
@@ -126,11 +126,36 @@ def _unique_fields(pairs: list[tuple]) -> dict:
 
 class Payments:
     def __init__(
-        self, sessions: async_sessionmaker, settings: Settings, alerter: Alerter | None = None
+        self,
+        sessions: async_sessionmaker,
+        settings: Settings,
+        alerter: Alerter | None = None,
+        *,
+        owner=None,
+        version=None,
     ) -> None:
         self.sessions = sessions
+        self.owner = owner
+        self.version = version
         self.channel = MockChannel(settings)
         self.alerter = alerter
+
+    def scope(self, active=True):
+        if self.owner:
+            return tenant_scope(self.owner, active=active)
+        return legacy_scope(active=active)
+
+    async def _active(self, session, cid):
+        if not self.owner:
+            return
+        if not await session.scalar(
+            select(Customer.id)
+            .where(
+                Customer.id == cid, Customer.status == "active", Customer.tenant_id == self.owner
+            )
+            .with_for_update(read=True)
+        ):
+            raise _invalid("customer_not_found", 404)
 
     def _alert(self, reason: str, order_id: UUID | None = None) -> None:
         fields = {"reason": reason, "order_id": str(order_id) if order_id else None}
@@ -168,13 +193,15 @@ class Payments:
             if not idempotency_key.strip():
                 raise _invalid("invalid_idempotency_key")
             digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
+            if self.owner and "\x00" in idempotency_key:
+                raise _invalid("invalid_idempotency_key")
         async with self._transaction() as session:
-            if not await session.scalar(legacy_scope().with_for_update(read=True)):
+            if not await session.scalar(self.scope().with_for_update(read=True)):
                 raise _invalid("customer_not_found", 404)
             # Serialize competing first uses of a customer's idempotency key.
             if not await session.scalar(
                 select(Customer.id)
-                .where(Customer.id == customer_id, Customer.tenant_id.in_(legacy_scope()))
+                .where(Customer.id == customer_id, Customer.tenant_id.in_(self.scope()))
                 .with_for_update()
             ):
                 raise _invalid("customer_not_found", 404)
@@ -182,10 +209,30 @@ class Payments:
                 select(ApiKey.id).where(
                     ApiKey.id == key_id,
                     ApiKey.customer_id == customer_id,
-                    ApiKey.tenant_id.in_(legacy_scope()),
+                    ApiKey.tenant_id.in_(self.scope()),
                 )
             ):
                 raise _invalid("customer_not_found", 404)
+            if self.owner and key_id:
+                from app.db.models import CustomerPolicy, FundsGrant, OperatingKey
+
+                grant = await session.get(FundsGrant, customer_id)
+                key = await session.get(ApiKey, key_id)
+                policy = await session.get(CustomerPolicy, customer_id)
+                if not key or key.status != "active":
+                    raise _invalid("forbidden", 403)
+                if (
+                    not grant
+                    or not policy
+                    or grant.revision != policy.revision
+                    or not grant.allow_topup
+                    or not await session.get(OperatingKey, key_id)
+                ):
+                    from app.core.tenancy import binding
+
+                    if self.owner != binding():
+                        raise _invalid("forbidden", 403)
+            await self._active(session, customer_id)
             if digest is not None:
                 existing = await session.scalar(
                     select(TopupOrder).where(
@@ -205,7 +252,32 @@ class Payments:
     ):
         """After customer lock, validation and caller-specific idempotency check."""
         now = utcnow()
+        oid = uuid4()
+        if self.owner:
+            from app.db.models import Merchant, OrderScope
+
+            await self._active(session, customer_id)
+            merchant = await session.get(Merchant, self.owner, with_for_update={"read": True})
+            if (
+                not merchant
+                or merchant.version != self.version
+                or merchant.identity != self.channel.merchant
+            ):
+                raise _unavailable()
+            session.add(
+                OrderScope(
+                    order_id=oid,
+                    tenant_id=self.owner,
+                    customer_id=customer_id,
+                    merchant=merchant.identity,
+                    version=self.version,
+                    origin="api" if key_id else source,
+                )
+            )
+            session.info["identity_scope"] = str(self.owner)
+            await session.flush()
         order = TopupOrder(
+            id=oid,
             customer_id=customer_id,
             key_id=key_id,
             amount_micro=micro,
@@ -224,6 +296,8 @@ class Payments:
         session.add(order)
         await session.flush()
         self.channel.create(session, order)
+        if self.owner and key_id and operator is None:
+            operator = "api.key"
         if operator is not None:
             record_audit(
                 session,
@@ -235,16 +309,30 @@ class Payments:
                     "customer_id": str(customer_id),
                     "amount_micro": micro,
                     "channel": "mock",
-                    **({"source": "web"} if source == "web" else {}),
+                    **(
+                        {"source": "api" if key_id else source}
+                        if self.owner or source == "web"
+                        else {}
+                    ),
                 },
             )
         return order
 
-    @staticmethod
-    def _owned_orders():
-        return TopupOrder.customer_id.in_(
-            select(Customer.id).where(Customer.tenant_id.in_(legacy_scope(active=False)))
+    def _owned_orders(self):
+        query = TopupOrder.customer_id.in_(
+            select(Customer.id).where(Customer.tenant_id.in_(self.scope(active=False)))
         )
+        if self.owner:
+            from app.db.models import OrderScope
+
+            query = query & TopupOrder.id.in_(
+                select(OrderScope.order_id).where(
+                    OrderScope.tenant_id == self.owner,
+                    OrderScope.merchant == self.channel.merchant,
+                    OrderScope.version == self.version,
+                )
+            )
+        return query
 
     async def get(self, order_id: UUID, customer_id: UUID | None = None) -> TopupOrder:
         async with self._transaction(write=False) as session:
@@ -283,9 +371,10 @@ class Payments:
 
     async def pay(self, order_id: UUID) -> tuple[bytes, str]:
         async with self._transaction() as session:
-            if not await session.scalar(legacy_scope().with_for_update(read=True)):
+            if not await session.scalar(self.scope().with_for_update(read=True)):
                 raise _invalid("order_not_found", 404)
             order, tx = await self._locked(session, order_id)
+            await self._active(session, order.customer_id)
             now = utcnow()
             if order.status != "pending" or order.expires_at.replace(tzinfo=UTC) <= now:
                 raise _invalid("order_not_payable", 409)
@@ -323,6 +412,16 @@ class Payments:
                 created_at=now,
             )
         )
+        if self.owner:
+            session.info["identity_scope"] = str(self.owner)
+            record_audit(
+                session,
+                "mock.notify",
+                "topup.credit",
+                "topup_order",
+                order.id,
+                {"source": "mock", "amount_micro": order.amount_micro},
+            )
         return "credited"
 
     async def notify(self, raw: bytes, signature: str) -> None:

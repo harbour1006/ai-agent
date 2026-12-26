@@ -1,20 +1,44 @@
 # 河北OPC Token平台｜新会话交接
 
-**当前：第二批 [MT-C + MT-D](../MT-CD-TASKS.md) 已获六项确认和开发授权，`0012` / `0013` 为本地候选，待负责人验收。** [MT-B](../MT-B-TASKS.md) 已验收提交 `bf834c1`，本批尚未提交。 D-070 已确认批次安排。先核实本地 `git status -sb` 与 `git log -1 --oneline`，保留已有修改及未跟踪文档；不要假设已推送、业务库已迁移或其他克隆有本地文档。
+**当前：MT-A～F 已完成本机隔离验收。下一阶段是 [8G 官网与接入文档](../STAGE-8G-TASKS.md)，目前只起草任务，尚未获开发授权。** 8G 之后是 8H 集成与验收；不是 MT-G 在线拉账或 MT-H 真实联调。公网、真实调用和真实收款均未获授权。
 
-## 接手顺序
+## 8G 新会话交接（2026-12-26）
 
-1. 先读 [AGENTS](../AGENTS.md)、[PRD](../PRD.md)、[上游事实](UPSTREAM_NOTES.md)、[MT-0](../MT-0-TASKS.md)、[总体设计](MULTI_TENANT_DESIGN.md)、[迁移规范](MULTI_TENANT_MIGRATION.md)、[MT-A 入口](MT_A_ENTRIES.md)、[MT-B 原文](../MT-B-TASKS.md)。[决策](DECISIONS.md) 按需查 D-052～056、D-063～071，不重复加载历史聊天和完整日志。
-2. 继续读 [MT-B 入口](MT_B_ENTRIES.md)、[第二批任务](../MT-CD-TASKS.md)、[C/D 入口、关卡及审批](MT_CD_ENTRIES.md)、D-072～073 和 [README 手验](../README.md)。C 采购与凭据专项已先完成，后接 D。下一步是负责人手验、处理本批反馈，不得提前启动 E+F。没有授权提交、推送、部署、业务库操作或真实调用。
+1. **先核对现场。** 在 `/home/harbo/AiAgent` 执行 `git status -sb`、`git log -1 --oneline`。本轮交接时 HEAD 为 `f5c7f5b`（第二批 CD），**第三批 EF 已验收但未提交**，包括新文件、前端、测试、迁移 `0014` / `0015`。后续若负责人另行提交，以现场为准。勿清理、覆盖或重置；不要在新克隆中假设这些文件存在。`经营报表.png` 是负责人提供的验收图，非官网素材，含企业标识，保留本地，不入库、不公开。禁止 `git add .` 式混入截图和既有改动。
+2. **阅读范围。** 读 [AGENTS](../AGENTS.md)、本页、[PRD](../PRD.md)、[上游事实](UPSTREAM_NOTES.md)、[8G 原文](../STAGE-8G-TASKS.md)、[阶段 8 总纲](../STAGE-8-TASKS.md) §4～6 和 [决策](DECISIONS.md) D-076。按需查 D-054、057～058、065～075、[多租户设计](MULTI_TENANT_DESIGN.md)、[EF 入口与验收](MT_EF_ENTRIES.md)。未变的旧阶段文档和日志不重复加载。
+3. **授权状态。** 负责人明确官网风格参考 [移动云 MoMA 模型服务平台](https://ecloud.10086.cn/portal/product/MaaS)，要求先写任务、交接和新会话提示。本轮已用独立浏览器核对该页桌面首屏，设计拆解在 8G §3.1。只参考风格，用原创图形和本项目品牌，不能宣传为厂商官网或照搬其承诺。下一步是审核 §2 六项，特别是多租户下的公开报价。若新会话已明确批准本版并授权开发，不重复确认；否则只讨论草案。
+4. **实施切入点。** `frontend/src/App.tsx` 当前 `/` 进入 `Protected` 查 `/api/auth/me`，不是公开首页。建议公共路由先分流，工作区分发迁至 `/workspace`；保留 `/login`、`/activate`、`/reset-password`、片段清理、三工作区及 `App.test.tsx` 原会话失效断言。`Brand.tsx` 使用 `VITE_APP_NAME`，`main.tsx` 复用标题和主题。`Console.tsx` 是私有示例，公共文档不能直接读取其 API 或租户缓存。只使用 `<BASE_URL>`、`<API_KEY>`、`<MODEL_ID>` 等占位符。未批准价格时建议只讲规则，不能从 S、甲、乙或 EF 截图取数字。8G 尚无代码或页面成果。
+5. **历史基线，非本轮重跑。** EF 独立 PostgreSQL 三轮各 612 通过、1 跳过，SQLite 594 通过、19 跳过，Vitest 146，Playwright 13 + CD 1 + EF 1；详见下文。前端构建主包仍有体积提示。`frontend/playwright.config.ts` 按演练模式分组，新增官网场景不得替换或跳过原三组。真实数据、真实支付和外部服务禁止用于测试。
 
-## MT-C + MT-D 交接（本地，2026-12-25）
+### 新会话开场提示（可直接复制）
+
+> 请接手河北OPC Token平台 8G 官网与接入文档。先核实 git status -sb、git log -1 --oneline，再按 AGENTS.md 和 docs/PROJECT_STATUS.md 的 8G 交接顺序阅读，重点看 STAGE-8G-TASKS.md 与 D-076。MT-E/F 已通过本机验收，交接时尚未提交。保留全部已有改动和未跟踪文件，不要把经营报表.png 用作官网素材。官网整体风格参考 https://ecloud.10086.cn/portal/product/MaaS ，使用原创视觉。请先简要列出 8G 的待确认项，尤其是多租户下如何展示价格，等我确认并明确授权再开发。不要提交、推送、部署、操作业务库或调用真实上游。
+
+### EF 最后核验结论
+
+负责人确认除经营报表疑问外其余验收通过，并要求核实无误即转下一阶段。本轮按截图、`MT-EF-TASKS.md` §6、`app/core/insights.py`、`app/core/margin.py` 和 `frontend/src/Reports.tsx` 核对：2026-12-20～26 的甲方冲正前单笔，输入 37、缓存 0、输出 50，合计 87 Token；净消费 711 微元、估算成本 474 微元、估算毛利 237 微元、毛利率 33.33%，一致。`0.00071100` 用量金额和 `0.000711` 实扣是本笔同值不同精度。按客户汇总只纳入区间有用量或消费账务的企业，不含仅充值的甲方二企。企业总数看客户管理，已入账充值看模拟订单/资金流水，余额合计看资金管理；不能仅凭截图证明充值与余额。若核对冲正后，须包含冲正入账日，原图冲正为 0。无需修改计费或报表代码。本轮只做核验和文档，不把历史结果当新回归。
+
+## MT-E + MT-F 已验收基线（2026-12-26，交接时未提交）
+
+- `PORTAL_EXERCISE=ef` 为独立本机入口。`Operating` 接应用账户、冻结、只追加流水、幂等结算、模拟商户、原版本通知与恢复；`report_scope.py` 隔离报表、复核和采购快照。S 原目录兼容，甲乙初始零余额，重新保存策略和新签企业 Key；网页不依赖 Key 资金权限。普通/旧模式不接管 EF 数据。CD 测试钱包不迁入。详见 [E 前置关卡及逐入口清单](MT_EF_ENTRIES.md)。
+- 额外 PostgreSQL 16 独立演练（退出 0）：合成 S/A/B、4 企业、4 把 Key、4 策略，`0013` 的 31 表 `pg_dump` 后独立还原两份，核对同水位摘要和逐企业金额，错库拒绝（预期 1），`applied`、`already_applied` 只生成一份回执；旧会话撤销，非空降级拒绝，原副本未变。另验 S/A/B 新建同名企业及同名模型，分别扣 474/711/948 微元，本域 CLI 录入快照、单域低余额告警、重启后余额与净消费保持（0）。无真实支付或上游调用。
+- 开发期失败记录：E 关卡见入口文档。F 初次 PG 定向 2 个审计用例在北京时间跨日取了 UTC 日期（退出 1），按原北京时间窗口构造查询，原断言保留。初次全量旧库演练误查当时不存在的 `operating_scopes`，PG 608 通过、2 失败、1 跳过，SQLite 590 通过、2 失败、19 跳过（均退出 1）；调整为历史库走原已核验自营绑定、EF 必须显式经营范围。定向 23 项、补充关卡 43 项及 SQLite 12 项通过（0），最终回归从零计数。新增发送授权持久证据，无法确认未发送的冻结不自动释放。
+- F 前端首次定向旧控制台查询顺序及快照弹窗可见性失败（1），保留原断言，按实际能力查询并等待弹窗显示。浏览器专项初次上传按钮与说明重名（1），改精确按钮；旧浏览器用例首次 12 通过、1 失败（1），恢复旧 S 提示、EF 保留租户文案。前端最终离线冻结安装、类型、ESLint、Vitest 单 worker **146/146**、生产构建分别退出 0，主包 810.27 kB（gzip 261.67 kB），仍有体积提示。Playwright 原 13、CD 1、EF 1 分三组 `13/13 + 1/1 + 1/1`，各退出 0，桌面/390px 脱敏验收图 `var/preview/mt-ef/delivery/` 不入库。
+
+- 本机手验脚本冒烟：首次辅助驱动未带激活 CSRF 被拒（1），补齐 Origin 和 CSRF 后使用 `tests.portal_server`、两家新激活企业账号、README 核价脚本与模拟收银，实测各自模型列表 200、甲乙 Key 余额权限 200/403、两边零余额 402 → 充值后 200、余额 9.999289/9.999052（0）。
+- 补充隔离 PostgreSQL 演练（0）：EF 不同会话不能盗用预览；跨北京时间日消费冲正只抵减次日，另一租户不变。无授权上下文的混库报表无法取得 EF 行；CLI、网页并发提交同域合法空日账，只形成一个批次且没有差异。检查旧名额不作测试余额；申报来源不代表证明厂商账号，缺失/未知须人工复核。本批未接外部告警，低余额验证为本机日志。真实支付、公网、联调、在线拉账仍未授权。
+- 独立重启演练（0）：模拟结算写库中断，关闭并重启应用两次，第一次按原日志结算、第二次重放同一记录不重复收费；刻意替换企业归属的记录保留待核、禁止回收，未重发上游请求。README 中三套合成日账已用服务端解析器实际验证，相同内容摘要一致、变更版不同。
+- 最终候选独立本机 PostgreSQL 16 `mtef_test` 连续三轮完整回归，每轮 **612 通过、1 跳过**（仅 live），468.56 / 471.80 / 457.61 秒，退出 0 / 0 / 0。逐轮重建，原 601 项通过基线增加 11 项。显式内存库兜底，禁外部告警、真实支付与 live；仅本机合成数据、假上游、隔离模拟。本次临时集群已停止并清理。
+- 修复后临时 SQLite 全量 **594 通过、19 跳过**（18 项依赖 PostgreSQL 的行锁、并发、约束或迁移检查，另 1 项 live，退出 0）。Ruff check / format --check 188 文件以及 `git diff --check` 通过（均 0）。README 手验脚本语法、金额、来源 31 表与新增 9 表、文档链接及明文凭据模式已核对。历史手验复现见 [README 第三批](../README.md)，使用 `PORTAL_EXERCISE=ef`，不要沿用 CD 的 `cd` 模式。
+
+## MT-C + MT-D 已验收基线（`f5c7f5b`，2026-12-25）
 
 - `app/core/procurement.py`、`app/api/procurement.py`、`app/core/directory.py`、`app/core/proxy.py`。C 独立批准物理身份、限额、凭据版本与订购，D 租户目录、双价历史、按 Key 选路及发送前复核。`frontend/src/Procurement.tsx` 和现有目录、授权、控制台页面按能力裁剪。`0011` 的旧 S 资金只写限制仍在；旧 A/B 演练 Key 不补用途、不自动获权。已批准且复核的测试企业新签 Key 才能走 D 本机假上游。D 只在 `tests/portal_server.py` 的 `PORTAL_EXERCISE=cd` 或专项测试启用，普通启动不提供 D 调用。B 旧演示仍可独立运行，S 旧渠道和历史版本另存。
 - `scripts/mt_cd.py` 只支持获准的停写本机 `0011` 测试副本，`mt-cd-preflight` 只读，`mt-cd-apply` 单事务，`mt-c-register` 独立审批；不能把旧映射当作新批次审批。`gwctl --tenant <S代码> models import` 必须明确旧 S。`0012` 为批内中间态，不单独投入使用。
 - 独立临时 PostgreSQL 16 额外演练退出 0：合成 S、A、B 和四家企业，原有四把 Key、四条策略、两条价格历史。`pg_dump`/`pg_restore` 到另一库，23 表摘要、风险计数吻合；对错库的申请拒绝（预期 1），同水位审批 `applied`、`already_applied`，原库摘要未变，逐企业余额冻结及全库核对一致。另一个独立副本测试租户停用再启用：已发送按原价，旧队列取消；相同测试运行重启，移除 A 凭据仅 A 返回 503，B 独立调用，未重开账户；不注入测试驱动时两把 Key 都为 401，原经营表无 A/B 消费。未操作真实数据。
 - C 前置专项记录见[入口文档](MT_CD_ENTRIES.md)。D 首次专项因测试将两位小数展示与整数文本比较失败（1），改为精确校验两位文本。开发期 Ruff 初检修正格式、导入和行长。第一轮全量 PostgreSQL 600 通过、1 失败、1 跳过，SQLite 582 通过、1 失败、19 跳过（均退出 1）：`test_disconnect_during_body_read` 的最小 ASGI 请求无 `app`，新认证提前报错。改由 `ProxyContext` 提供测试驱动，保留原 499 和日志断言；双库各复测断开及核价 2/2 通过（0），全量从零计数。
 
-### 第二批修复后验收数据
+### 第二批历史验收数据（非本轮重跑）
 
 | 检查 | 结果 | 退出码 |
 |---|---|---|
@@ -28,12 +52,12 @@
 平台提示区分仅可本机调用和真实经营后，重新完成前端全部检查。`var/preview/mt-cd/delivery/` 下 `procurement`、`tenant-prices`、`exercise-account`、`platform`、`enterprise` 各有 1360 和 390 两张脱敏图，不入库。
 
 - 本轮仅连接临时本机测试库，专用 PostgreSQL 16 临时实例已关闭并清理；`DATABASE_URL` 显式内存兜底、`RUN_LIVE_TESTS=0`、无外部告警与真实支付，测试只走本机假上游。另验独立 PostgreSQL 演练：甲乙模拟上游 401 分别生成本域告警、对外 503、零扣费并解冻；强制审计失败后目录修订不变，同一提交并发调价仅追加一版，乙方版本不变（退出 0）。
-- **下一步**：按 [README](../README.md) 的 `PORTAL_EXERCISE=cd` 模式验收。只为预置的甲方一企、甲方二企、乙方一企提供测试额度，不是正式钱包。真实资质、真实厂商凭据、账单、余额、缓存隔离、TPM/RPM、断开实付不在本轮验证范围。未经负责人验收不得实施第三批或提交、推送、部署。
+- 负责人手验反馈后修正企业策略保存指引和 Key 签发冲突提示；该次前端 Vitest **121/121**、类型、ESLint、构建和 Ruff 通过，未将此前数据库和浏览器结果当作反馈修复后重跑。负责人已确认 CD 验收完成。真实资质、厂商凭据、实付、缓存隔离及 TPM/RPM 仍不在验收范围内。
 
 ## 新旧架构不可混淆
 
 - [PRD v0.3](../PRD.md) 与 D-065～067 定义目标，不是现状。平台管理经营租户，经营租户各自采购、统一定价、向下游企业收款。`customers` 仍是企业，`users` 是操作人，不能直接当成租户。企业内多账号共享资源，企业间余额独立。先前甲乙数据相同已确认是配置问题。
-- 8F 已有四角色、管理端 `/admin`、企业 `/console`、受限自助 Key 和企业共享限流。原经营资金及真实经营兼容仅限经核验自营；管理身份已分域，A/B 调用仅专用测试账户和假上游。MT-A 已新增 `/platform`，独立平台身份只看批准汇总，自营另设租户管理员，不自动提升旧 `super_admin`。用户名和邮箱全局唯一，一个账号一个工作区。
+- 8F 已有四角色、管理端 `/admin`、企业 `/console`、受限自助 Key 和企业共享限流。管理身份已分域；EF 使用应用账本但只在独立合成环境模拟经营。任何主体均无真实经营上线授权。MT-A 已新增 `/platform`，独立平台身份只看批准汇总，自营另设租户管理员，不自动提升旧 `super_admin`。用户名和邮箱全局唯一，一个账号一个工作区。
 - [MT-A 任务](../MT-A-TASKS.md) 只含主体、身份、企业锚点、邀请恢复、盘点与过渡封锁。六项建议及 D-068 方案 A 已确认，新增 `0010`。启用身份不等于开放经营。当前只支持日账文件自动比对，不支持在线拉取；充值仅隔离模拟。
 
 ## MT-A 已验收基线（2026-12-25，`e8c022f`，非本轮重跑）
@@ -67,10 +91,10 @@
 
 ## 修改前先定位
 
-- 后端 Python 3.12、uv、FastAPI、异步 httpx、SQLAlchemy、Alembic。入口 `app/main.py`，数据库迁移文件最新 `0013`（不是实际库状态）。`scripts/gwctl.py` 是运营 CLI。
+- 后端 Python 3.12、uv、FastAPI、异步 httpx、SQLAlchemy、Alembic。入口 `app/main.py`，数据库迁移文件最新 `0015`（不是实际库状态）。`scripts/gwctl.py` 是运营 CLI。
 - `MODEL_CONFIG_SOURCE` 默认 `yaml`（兼容旧配置，网页只读）；数据库模式必须先显式导入，切换与回退见 README 8C。`app/core/catalog.py` 负责统一目录、服务器端点校验、初始化和版本，`app/api/admin/catalog.py` 提供角色裁剪的目录与发布操作。不擅自转换实际库。
 - 调用路径：`app/core/proxy.py` → `billing.py` 预扣 → `gate.py` → 流式/非流式转发 → `metering.py`、`pricing.py`、`app/db/repo.py` 结算。`app/core/journal.py` 恢复时不得按新价格重算。`margin.py` 报表读历史金额。注意 `gwctl` 模型校验及 `upstream_balance.py` 也有配置依赖。
-- 前端 `frontend/`：React 19、TypeScript、Vite、Ant Design 5、TanStack Query、ECharts、pnpm 10.15.1。`src/App.tsx` 路由及权限导航、`api.ts` 请求封装、`ApiKeys.tsx` 模型选择；沿用现有中文界面。`Catalog.tsx`、`CatalogEditor.tsx` 为 8C 页面。启动见 README 开头 MT-C + MT-D，原双凭证核验见其后 MT-B，后文 8F 及更早命令仅供历史参考。
+- 前端 `frontend/`：React 19、TypeScript、Vite、Ant Design 5、TanStack Query、ECharts、pnpm 10.15.1。`src/App.tsx` 路由及权限导航、`api.ts` 请求封装、`ApiKeys.tsx` 模型选择；沿用现有中文界面。`Catalog.tsx`、`CatalogEditor.tsx` 为 8C 页面。启动见 README 开头 MT-E + MT-F，原双凭证核验见其后 MT-B，后文 8F 及更早命令仅供历史参考。
 
 - 身份重点：`app/api/auth/`、`app/api/admin/__init__.py`、`app/core/invitations.py`、`app/db/models.py`、`scripts/identity.py`。检查全局最后管理员保护、角色反向判断、登录和邀请范围、旧审计及后台任务，不能只改导航。客户端入口 `app/api/console.py`、`frontend/src/Console.tsx`，企业限额 `app/api/access_policy.py`。
 - [迁移规范](MULTI_TENANT_MIGRATION.md) 覆盖 `0009` 的 22 张应用表及库外日志，`0010` 另含 `tenants`。网关启动会重放结算和回收冻结，不可用于只读预检。未确认的经营归属不得默认迁入自营。历史阶段只按需查阅；MT-B 变更还包括 `app/db/admin_queries.py`、`app/core/admin_operations.py`、`app/api/auth/sessions.py` 和 `frontend/src/App.tsx` 中的分域及能力开关。
@@ -86,8 +110,8 @@
 
 - 隔离回归显式设置 `DATABASE_URL=sqlite+aiosqlite:///:memory:` 兜底、`RUN_LIVE_TESTS=0`、`ALERT_WEBHOOK_URL=''`，不继承业务凭据或真实副本配置。先确认测试环境安全，绝不从应用启动入口做只读预检。
 - 根目录：`uv sync`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run pytest -q`。默认临时 SQLite。**测试会删除并重建 TEST_DATABASE_URL 指定的库**，使用前核实是专用本机 `*_test`，不得复用业务库。关闭 live、外部 Webhook，测试只用假上游。
-- `frontend/`：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm test:e2e` 和单独 `PORTAL_EXERCISE=cd pnpm test:e2e`。无全局 pnpm 时用 `npx --yes pnpm@10.15.1`；旧验收用 WSL Chromium headless shell 1248，重查 `CHROMIUM_PATH`；备用 `PORTAL_ALT_PORTS=1` 使用 15174/18089，不接管已有服务。不要提交 `var/` 或构建产物。
+- `frontend/`：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm lint`、`pnpm test`、`pnpm build`、`pnpm test:e2e` 和分别使用 `PORTAL_EXERCISE=cd`、`PORTAL_EXERCISE=ef` 的两组独立浏览器专项。无全局 pnpm 时用 `npx --yes pnpm@10.15.1`；旧验收用 WSL Chromium headless shell 1248，重查 `CHROMIUM_PATH`；备用 `PORTAL_ALT_PORTS=1` 使用 15174/18089，不接管已有服务。不要提交 `var/` 或构建产物。
 
 ## 后续路线
 
-**MT-B → MT-C+MT-D → MT-E+MT-F**。每批建议新会话，独立任务、审核授权、开发、验收和交接；保留全部安全、并发、资金测试，每批独立本机 PostgreSQL 连续三轮全量通过，失败修复后重新计数。SQLite、Ruff、前端完整验证与脱敏手工验收不省略。MT-F 前不开放第二租户实际经营；MT-G 在线拉账、MT-H 真实联调继续延期，8G/8H 另审。
+MT-B → MT-C+MT-D → MT-E+MT-F 已完成本机隔离验收。当前 **8G 官网与接入文档（草案）→ 8H 集成与验收（另审）**。MT-G 在线拉账、MT-H 真实联调、阶段 6 继续暂缓。8G、8H 不构成部署、支付、经营、真实上游或 Git 操作授权。

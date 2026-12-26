@@ -173,7 +173,14 @@ async def api_keys(request: Request, actor: Manager, params: Annotated[KeyFilter
         return {
             "items": [
                 key_item(*row)
-                | ({"exercise_callable": row[0].id in marked} if actor.directory_open else {})
+                | (
+                    {
+                        ("ef_callable" if actor.funds_open else "exercise_callable"): row[0].id
+                        in marked
+                    }
+                    if actor.directory_open
+                    else {}
+                )
                 for row in rows
             ],
             "total": total,

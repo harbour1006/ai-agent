@@ -16,7 +16,7 @@ from app.core.admin_operations import AdminOperations, _digest
 from app.core.errors import GatewayError
 from app.core.keys import KEY_PREFIX
 from app.core.overview import yuan
-from app.core.tenancy import legacy_scope
+from app.core.tenancy import business_scope
 from app.db.models import BalanceHold, Customer, CustomerBalance, LedgerEntry, utcnow
 from app.db.repo import post_manual
 
@@ -104,7 +104,7 @@ async def inspect_account(db, cid, mock, *, lock=False):
         # concurrent holds/settlements after they have updated the balance row.
         if not await db.scalar(
             select(Customer.id)
-            .where(Customer.id == cid, Customer.tenant_id.in_(legacy_scope()))
+            .where(Customer.id == cid, Customer.tenant_id.in_(business_scope()))
             .with_for_update(read=True)
         ):
             raise GatewayError(404, "客户不存在", "invalid_request_error", "not_found")
@@ -124,7 +124,7 @@ async def inspect_account(db, cid, mock, *, lock=False):
         await db.execute(
             select(Customer, CustomerBalance, ledger, holds)
             .outerjoin(CustomerBalance)
-            .where(Customer.id == cid, Customer.tenant_id.in_(legacy_scope()))
+            .where(Customer.id == cid, Customer.tenant_id.in_(business_scope()))
         )
     ).one_or_none()
     if not row:
@@ -159,6 +159,8 @@ def signature(actor, cmd, view, balance, issued):
     fingerprint = _digest(
         [
             str(actor.id),
+            str(actor.tenant_id),
+            str(actor.session_id) if actor.funds_open else "legacy",
             cmd.payload(),
             str(view["customer_id"]),
             view["name"],
@@ -172,6 +174,14 @@ def signature(actor, cmd, view, balance, issued):
     return str(issued) + "." + hmac.digest(_SIGNING_SECRET, fingerprint.encode(), "sha256").hex()
 
 
+async def scoped_entry(db, actor, eid):
+    return await db.scalar(
+        select(LedgerEntry)
+        .join(Customer, Customer.id == LedgerEntry.customer_id)
+        .where(Customer.tenant_id == actor.tenant_id, LedgerEntry.id == eid)
+    )
+
+
 async def adjust(db, actor, cmd, mock, token=None):
     committing = isinstance(cmd, Submission)
     if committing:
@@ -181,13 +191,13 @@ async def adjust(db, actor, cmd, mock, token=None):
             "funds.post", token, cmd.payload()
         )
         if record.resource_id:
-            prior = await db.get(LedgerEntry, record.resource_id)
+            prior = await scoped_entry(db, actor, record.resource_id)
             if not prior:
                 raise conflict("原回执缺失，请核查")
             return dict(entry=ledger_item(prior, None, True, "web"), replayed=True)
     original = None
     if cmd.action == "reverse":
-        original = await db.get(LedgerEntry, cmd.entry_id)
+        original = await scoped_entry(db, actor, cmd.entry_id)
         if not original:
             raise GatewayError(404, "流水不存在", "invalid_request_error", "not_found")
         if original.entry_type not in ("charge", "credit", "debit", "topup") or (

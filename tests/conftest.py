@@ -88,6 +88,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Children first, so DELETE works on SQLite without cascades.
 ALL_TABLES = (
+    "run_scopes",
+    "snapshot_scopes",
+    "order_scopes",
+    "request_dispatches",
+    "request_scopes",
+    "operating_keys",
+    "funds_grants",
+    "mock_merchants",
+    "operating_scopes",
     "exercise_keys",
     "exercise_grants",
     "tenant_prices",
@@ -439,13 +448,14 @@ def gateway_factory(
     def factory(*, rate_limiter: Any = None, gate: Any = None, **overrides: Any) -> Gateway:
         overrides.setdefault("settlement_journal_path", tmp_path / f"{len(servers)}.jsonl")
         exercise = overrides.pop("exercise", None)
+        default_key = overrides.pop("default_key", None)
         settings = make_settings(fake_upstream.url, db.url, **overrides)
         app = create_app(settings, rate_limiter=rate_limiter, gate=gate, exercise=exercise)
         server = ServerThread(app).start()
         servers.append(server)
         if settings.mock_payment_enabled:
             settings.mock_base_url = server.url
-        return Gateway(server.url, settings, server, db.issue_key())
+        return Gateway(server.url, settings, server, default_key or db.issue_key())
 
     yield factory
     for server in servers:

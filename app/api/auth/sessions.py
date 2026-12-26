@@ -87,6 +87,13 @@ async def active_user(
         and user.tenant_id in exercise.owners
         and (not customer_id or exercise.permits(user.tenant_id, customer_id))
     )
+    operating = db.info.get("operating")
+    user.funds_open = bool(
+        operating and user.tenant_id in operating.scopes and (business or models is not None)
+    )
+    user.reports_open = bool(
+        operating and operating.reports and (user.funds_open or user.role == "platform_admin")
+    )
     user.business_open = business
     user.rehearsal_models = models
     user.enterprise_open = business or models is not None
@@ -120,6 +127,51 @@ CONSOLE = {
 }
 
 
+FUNDS = {
+    f"/api/admin/{suffix}"
+    for suffix in (
+        "funds",
+        "funds/{customer_id}",
+        "funds/preview",
+        "funds/commit",
+        "ledger",
+        "ledger/{entry_id}",
+        "holds",
+        "orders",
+        "orders/{order_id}",
+        "payment-callbacks",
+    )
+} | {
+    f"/api/console/{suffix}"
+    for suffix in (
+        "balance",
+        "ledger",
+        "ledger/{entry_id}",
+        "holds",
+        "orders",
+        "orders/{order_id}",
+        "orders/{order_id}/checkout",
+    )
+}
+REPORTS = {
+    f"/api/admin/{suffix}"
+    for suffix in (
+        "overview",
+        "usage",
+        "usage/{usage_id}",
+        "reports/operations",
+        "audit",
+        "customers/{customer_id}/usage",
+        "api-keys/{key_id}/usage",
+        "reconciliation/runs",
+        "reconciliation/runs/{run_id}",
+        "reconciliation/upload",
+        "reconciliation/findings/{finding_id}/review",
+        "upstream-balances",
+    )
+} | {f"/api/console/{suffix}" for suffix in ("overview", "usage", "usage/{usage_id}", "guide")}
+
+
 async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserSession, str | None]:
     hashed = session_hash(request)
     if not hashed:
@@ -150,6 +202,9 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
     )
     if session is None:
         raise unauthorized()
+    user.session_id = session.id
+    if user.funds_open:
+        tenancy.operating_owner.set(user.tenant_id)
     user.procurement_open = bool(
         getattr(request.app.state, "procurement", None)
         and user.role in ("super_admin", "platform_admin")
@@ -157,6 +212,18 @@ async def authenticated(request: Request, db: AsyncSession) -> tuple[User, UserS
     # Non-legacy identities may only use exact identity or enterprise routes.
     route = request.scope.get("route")
     path = getattr(route, "path", request.url.path)
+    if db.info.get("operating"):
+        if path == "/api/console/exercise-account":
+            raise GatewayError(403, "未开放", "permission_error", "forbidden")
+        if user.funds_open and (path in FUNDS or (user.reports_open and path in REPORTS)):
+            if (
+                path.startswith("/api/admin/") and user.role not in tenancy.STAFF
+            ) or "tenant_id" in request.query_params:
+                raise GatewayError(403, "无权访问", "permission_error", "forbidden")
+            session.last_active_at = now
+            return user, session, name
+        if path in REPORTS or path in FUNDS:
+            raise GatewayError(403, "未开放", "permission_error", "forbidden")
     if path.startswith(("/api/admin/", "/api/console/")) and "tenant_id" in request.query_params:
         raise GatewayError(400, "不接受身份覆盖参数", "invalid_request_error", "invalid_request")
     if (

@@ -8,7 +8,7 @@ from sqlalchemy import Date, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, defer
 
-from app.core.tenancy import legacy_scope
+from app.core.tenancy import business_scope
 from app.db.models import (
     CUSTOMER_ACTIVE,
     KEY_ACTIVE,
@@ -26,7 +26,7 @@ from app.db.models import (
 
 
 def legacy_enterprises():
-    return select(Customer.id).where(Customer.tenant_id.in_(legacy_scope()))
+    return select(Customer.id).where(Customer.tenant_id.in_(business_scope()))
 
 
 def customers(owner: UUID, *, funds: bool = True):

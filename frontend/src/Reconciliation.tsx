@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Alert, Button, Empty, Input, Modal, Pagination, Result, Spin, Tag } from 'antd'
+import { Alert, Button, Checkbox, Empty, Input, Modal, Pagination, Result, Spin, Tag } from 'antd'
 import { ReloadOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError, type User } from './api'
@@ -254,8 +254,9 @@ function ReviewModal({ finding, run, close, done }: {
   </Modal>
 }
 
-function UploadPanel({ openRun }: { openRun: (result: UploadResult) => void }) {
+function UploadPanel({ openRun, requireSource }: { requireSource: boolean; openRun: (result: UploadResult) => void }) {
   const client = useQueryClient()
+  const [confirmed, setConfirmed] = useState(false)
   const manifestRef = useRef<File | null>(null)
   const pagesRef = useRef<Map<string, File>>(new Map())
   const keyRef = useRef<string | null>(null)
@@ -341,12 +342,13 @@ function UploadPanel({ openRun }: { openRun: (result: UploadResult) => void }) {
   const ready = !!manifest && !!manifestRef.current && pageNames.length > 0 && problems.length === 0
 
   function reviewSelection() {
+    setConfirmed(false)
     setError(''); setUncertain(false)
     if (!keyRef.current) keyRef.current = crypto.randomUUID()
     setOpen(true)
   }
   async function upload() {
-    if (lock.current || !manifest || !manifestRef.current) return
+    if (lock.current || !manifest || !manifestRef.current || (requireSource && !confirmed)) return
     lock.current = true
     setBusy(true); setError('')
     try {
@@ -354,7 +356,7 @@ function UploadPanel({ openRun }: { openRun: (result: UploadResult) => void }) {
       const pages: Record<string, string> = {}
       for (const [name, file] of pagesRef.current) pages[name] = await file.text()
       const result = await api<UploadResult>('/api/admin/reconciliation/upload',
-        { date: manifest.date, manifest: manifestText, pages },
+        { date: manifest.date, manifest: manifestText, pages, ...(requireSource && {source_confirmed:true}) },
         { idempotencyKey: keyRef.current ?? (keyRef.current = crypto.randomUUID()) })
       if (!result?.run_id) throw new Error('missing run')
       clearSelection()
@@ -419,7 +421,7 @@ function UploadPanel({ openRun }: { openRun: (result: UploadResult) => void }) {
     {open && manifest && <Modal open title="确认上传完整日账" width={580}
       maskClosable={false} closable={!busy} keyboard={!busy} onCancel={cancelOpen} footer={[
         <Button key="cancel" disabled={busy} onClick={cancelOpen}>{uncertain ? '关闭并刷新列表' : '返回修改'}</Button>,
-        <Button key="upload" type="primary" loading={busy} onClick={() => void upload()}>
+        <Button key="upload" type="primary" loading={busy} disabled={requireSource && !confirmed} onClick={() => void upload()}>
           {uncertain ? '按原标识核实' : '确认上传并核对'}
         </Button>,
       ]}>
@@ -432,6 +434,7 @@ function UploadPanel({ openRun }: { openRun: (result: UploadResult) => void }) {
           <div><dt>总记录数</dt><dd>{manifest.total}</dd></div>
           <div><dt>文件总大小</dt><dd>{formatBytes(totalBytes)}</dd></div>
         </dl>
+        {requireSource && <Checkbox checked={confirmed} disabled={busy} onChange={e => setConfirmed(e.target.checked)}>我已核实清单及全部分页来自本租户已批准的采购账号，覆盖所选北京时间自然日。</Checkbox>}
         <Alert showIcon type="warning" message="将提交完整日账并生成核对批次"
           description="只报告差异，不自动调账、补扣、退款或修改账本。相同日期、范围与输入重复提交会复用原批次；网络超时请按原标识核实，不要重复创建。" />
         {error && <Alert showIcon type="error" message={error} />}
@@ -573,12 +576,12 @@ function ReconciliationView({ user }: { user: User }) {
   </div>
   return <div className={s.page}>
     <div className={s.between}>
-      <div><h1>对账管理</h1><p>上传完整日账、查看核对批次并逐项追加复核。只报告差异，不自动调账、退款或修改账本。</p></div>
+      <div><h1>对账管理</h1><p>{user.reports_open && '仅核对本租户当前已核实采购账号的离线文件，未上传不等于零差异。'}上传完整日账、查看核对批次并逐项追加复核。只报告差异，不自动调账、退款或修改账本。</p></div>
       <Button icon={<ReloadOutlined />} loading={runs.isFetching}
         onClick={() => void runs.refetch()}>刷新</Button>
     </div>
     {notice && <Alert showIcon type="success" closable onClose={() => setNotice('')} message={notice} />}
-    {financial && <UploadPanel openRun={openRun} />}
+    {financial && <UploadPanel openRun={openRun} requireSource={user.reports_open === true} />}
     {!financial && <Alert showIcon type="info" message="运营只读脱敏视图"
       description="可查看批次状态、脱敏摘要与差异类型计数；不能上传日账、查看客户或请求明细、查看复核原因或提交复核。" />}
     <section className={s.panel}>

@@ -49,6 +49,8 @@ def _identity(user: User, name: str | None) -> dict:
         "id": user.id,
         "tenant_id": user.tenant_id,
         "business_open": user.business_open,
+        **(dict(funds_open=True, reports_open=user.reports_open) if user.funds_open else {}),
+        **(dict(reports_open=True) if user.role == "platform_admin" and user.reports_open else {}),
         "directory_open": user.directory_open,
         "enterprise_open": user.enterprise_open,
         "procurement_open": getattr(user, "procurement_open", False),

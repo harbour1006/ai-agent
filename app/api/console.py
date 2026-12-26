@@ -113,7 +113,11 @@ async def wallet(db, cid, request):
         reserved=yuan(balance.reserved_micro),
         available=yuan(balance.balance_micro - balance.reserved_micro),
         checked_at=utcnow(),
-        mock_enabled=request.app.state.proxy.settings.mock_payment_enabled,
+        mock_enabled=request.app.state.proxy.settings.mock_payment_enabled
+        and (
+            not request.app.state.operating
+            or request.state.enterprise_actor.tenant_id in request.app.state.operating.active
+        ),
     )
 
 
@@ -126,11 +130,22 @@ async def balance(request: Request, cid: CID):
 @router.get("/overview")
 async def overview(request: Request, cid: CID):
     interval = Period.resolve(None, None)
-    routes = await catalog.routes(request)
+    actor = request.state.enterprise_actor
     async with request.app.state.sessions() as db:
+        routes = (
+            await scoped.routes(db, actor.tenant_id, management=True)
+            if actor.directory_open
+            else await catalog.routes(request)
+        )
         name = await db.scalar(select(Customer.name).where(Customer.id == cid))
         policy = await db.get(CustomerPolicy, cid)
         keys = await active_keys(db, cid, request.state.enterprise_actor.tenant_id)
+        key_count = len(keys)
+        if actor.directory_open:
+            marked = await scoped.purpose(db, actor.tenant_id, [k.id for k in keys])
+            keys = [k for k in keys if k.id in marked]
+            if not await scoped.confirmed(db, actor.tenant_id, policy):
+                routes = []
         count = await db.scalar(
             select(func.count(UsageRecord.id)).where(
                 UsageRecord.customer_id == cid,
@@ -147,9 +162,9 @@ async def overview(request: Request, cid: CID):
             customer_id=cid,
             name=name,
             self_service=bool(policy and policy.self_service),
-            active_keys=len(keys),
+            active_keys=key_count,
             max_keys=policy.max_keys if policy else None,
-            remaining_keys=max(0, policy.max_keys - len(keys)) if policy else None,
+            remaining_keys=max(0, policy.max_keys - key_count) if policy else None,
             rpm_limit=policy.rpm_limit if policy else None,
             concurrency_limit=policy.concurrency_limit if policy else None,
             today=dict(requests=count, net_consumption=yuan(charged - reversed_micro)),
@@ -251,7 +266,11 @@ async def keys(request: Request, cid: CID, params: Annotated[KeyList, Query()]):
             return page(
                 params,
                 total,
-                [views.key_view(k) | dict(exercise_callable=k.id in marked) for (k,) in rows],
+                [
+                    views.key_view(k)
+                    | {("ef_callable" if actor.funds_open else "exercise_callable"): k.id in marked}
+                    for (k,) in rows
+                ],
             )
         return page(params, total, [views.key_view(k) for (k,) in rows])
 
@@ -484,6 +503,8 @@ async def holds(request: Request, cid: CID, params: Annotated[Holds, Query()]):
 def payments(request):
     if not request.app.state.proxy.settings.mock_payment_enabled:
         raise missing()
+    if request.app.state.operating:
+        return request.app.state.operating.current(request.state.enterprise_actor.tenant_id)
     return request.app.state.payments
 
 

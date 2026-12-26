@@ -158,6 +158,9 @@ def test_approval_chain(db, tmp_path, capsys, monkeypatch):
             command.downgrade(config, "0010")
     finally:
         config.attributes.update(
-            verify_mt_copy=self_mapping, verify_mt_b=self_mapping, verify_mt_cd=self_mapping
+            verify_mt_copy=self_mapping,
+            verify_mt_b=self_mapping,
+            verify_mt_cd=self_mapping,
+            verify_mt_ef=self_mapping,
         )
         command.upgrade(config, "head")

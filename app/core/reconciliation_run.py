@@ -10,6 +10,7 @@ from uuid import uuid4
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.core import report_scope
 from app.core.audit import record_audit
 from app.core.ops_alerts import send_alert
 from app.core.payment_report import reconcile_payments
@@ -18,6 +19,7 @@ from app.core.tenancy import business_audit_scope
 from app.core.upstream_detail import BEIJING, InputError, load_day
 from app.db.models import (
     AuditEvent,
+    RunScope,
     utcnow,
 )
 from app.db.models import (
@@ -48,7 +50,17 @@ def report(run):
 async def execute(sessions, settings, day, operator, single=None):
     start = datetime.combine(day, time.min, BEIJING).astimezone(UTC)
     env = settings.environment
+    owner = report_scope.operating_owner.get()
     folder = settings.reconciliation_inbox / day.isoformat()
+    if owner:
+        async with sessions() as db:
+            scope = await report_scope.verified(db)
+            root = settings.reconciliation_inbox / str(owner) / str(scope.subject)
+            folder = root / day.isoformat()
+            if single or any(
+                p.is_symlink() for p in (root.parent.parent, root.parent, root, folder)
+            ):
+                raise ValueError("unapproved inbox")
     try:
         rows, source = load_day(day, folder, single)
         failure = None
@@ -117,14 +129,37 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
     env = settings.environment
     end = start + timedelta(days=1)
     async with sessions.begin() as session:
+        owner = report_scope.operating_owner.get()
+        subject = (
+            await session.scalar(
+                select(report_scope.OperatingScope.subject).where(
+                    report_scope.OperatingScope.tenant_id == owner
+                )
+            )
+            if owner and session.get_bind().dialect.name == "postgresql"
+            else None
+        )
         if session.get_bind().dialect.name == "postgresql":
             await session.execute(
-                text("SELECT pg_advisory_xact_lock(:key)"), {"key": start.toordinal()}
+                text("SELECT pg_advisory_xact_lock(:key)"),
+                {
+                    "key": int(digest([env, owner, subject, start])[:15], 16)
+                    if owner
+                    else start.toordinal()
+                },
             )
         else:
             await session.execute(text("BEGIN IMMEDIATE"))
+        approved = await report_scope.verified(session)
+        if not approved and not await session.scalar(select(report_scope.legacy_only())):
+            raise ValueError("missing operating scope")
+        if approved and audit_source == "web":
+            await settings.recheck(session)
+        domain = digest([env, owner, approved.subject]) if approved else "all"
         began = utcnow()
-        scope = select(Run).where(Run.environment == env, Run.period_start == start)
+        scope = select(Run).where(
+            *report_scope.batches(Run.id), Run.environment == env, Run.period_start == start
+        )
         previous = await session.scalar(scope.order_by(Run.started_at.desc()).limit(1))
         findings = []
         status = "completed"
@@ -140,7 +175,7 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
                 session, rows, start, end, settings.billing_effective_at, env
             )
             summary["charge_coverage"] = (
-                "configured" if settings.billing_effective_at else "start_unknown"
+                "configured" if settings.billing_effective_at or approved else "start_unknown"
             )
             if env == "demo" and settings.mock_payment_enabled:
                 payments = await reconcile_payments(session, start, end)
@@ -153,7 +188,12 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
                             details={"reason": reason},
                         )
                     )
-            for mismatch in await BalanceRepository(sessions).verify():
+            mismatches = (
+                await BalanceRepository(sessions, owners={owner}).verify_legacy()
+                if owner
+                else await BalanceRepository(sessions).verify()
+            )
+            for mismatch in mismatches:
                 findings.append(
                     Finding(
                         finding_type="balance_mismatch",
@@ -185,7 +225,11 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
             issue_digest=signature,
         )
         # Chain revisions so a correction reverting to a previous state becomes current again.
-        state = digest([env, start, source, RULES, summary])
+        state = digest(
+            [domain, env, start, source, RULES, summary]
+            if owner
+            else [env, start, source, RULES, summary]
+        )
         if previous and previous.summary.get("state_digest") == state:
             record_audit(
                 session,
@@ -193,7 +237,7 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
                 "reconcile.reuse",
                 "run",
                 previous.id,
-                {"source": audit_source, "date": start.date().isoformat()},
+                {"source": audit_source, "date": start.astimezone(BEIJING).date().isoformat()},
             )
             return report(previous), None
         summary["state_digest"] = state
@@ -201,7 +245,7 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
         run = Run(
             id=uuid4(),
             environment=env,
-            source_scope="all",
+            source_scope=domain,
             period_start=start,
             period_end=end,
             source_digest=source,
@@ -213,6 +257,9 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
             started_at=began,
             finished_at=utcnow(),
         )
+        if approved:
+            session.add(RunScope(tenant_id=owner, subject=approved.subject, run_id=run.id))
+            await session.flush()
         session.add(run)
         await session.flush()
         for finding in findings:
@@ -233,7 +280,9 @@ async def _save(sessions, settings, start, operator, rows, source, failure, audi
 
 async def show(sessions, run_id, env):
     async with sessions() as session:
-        run = await session.get(Run, run_id)
+        run = await session.scalar(
+            select(Run).where(*report_scope.batches(Run.id), Run.id == run_id)
+        )
         if not run or run.environment != env:
             raise ValueError("unknown batch")
         stmt = (
@@ -277,7 +326,9 @@ async def show(sessions, run_id, env):
         )
 
 
-async def review(sessions, finding_id, env, operator, reason, conclusion="follow_up", source="cli"):
+async def review(
+    sessions, finding_id, env, operator, reason, conclusion="follow_up", source="cli", recheck=None
+):
     reason = reason.strip()
     if conclusion not in ("follow_up", "no_adjustment"):
         raise ValueError("invalid review conclusion")
@@ -286,8 +337,16 @@ async def review(sessions, finding_id, env, operator, reason, conclusion="follow
     ):
         raise ValueError("use a short non-sensitive reason")
     async with sessions.begin() as session:
+        if recheck:
+            from app.core.invitations import lock_admin
+
+            await lock_admin(session)
+            await recheck(session)
+        await report_scope.verified(session)
         run_id = await session.scalar(
-            select(Run.id).join(Finding).where(Finding.id == finding_id, Run.environment == env)
+            select(Run.id)
+            .join(Finding)
+            .where(*report_scope.batches(Run.id), Finding.id == finding_id, Run.environment == env)
         )
         if not run_id:
             raise ValueError("unknown finding")

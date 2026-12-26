@@ -32,10 +32,10 @@ function setup() {
   vi.spyOn(window, 'getComputedStyle').mockImplementation(element => style(element))
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); request.mockReset() })
-function show(role: User['role'], path = '/admin/reconciliation') {
+function show(role: User['role'], path = '/admin/reconciliation', ef = false) {
   setup()
   render(<ConfigProvider button={{ autoInsertSpace: false }} theme={{ token: { motion: false } }}><QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <MemoryRouter initialEntries={[path]}><Reconciliation user={makeUser(role)} /></MemoryRouter>
+    <MemoryRouter initialEntries={[path]}><Reconciliation user={{...makeUser(role),reports_open:ef}} /></MemoryRouter>
   </QueryClientProvider></ConfigProvider>)
 }
 const summary = {
@@ -196,4 +196,35 @@ it('denies customer before calling private endpoints', () => {
   render(<MemoryRouter><Reconciliation user={makeUser('customer')} /></MemoryRouter>)
   expect(screen.getByText('无访问权限')).toBeVisible()
   expect(request).not.toHaveBeenCalled()
+})
+
+it('requires an explicit source check for each EF upload and never sends a client account', async () => {
+  request.mockImplementation(async (url,body) => {
+    if (url.endsWith('/upload') && body) return {run_id:'run-1',status:'completed',exit_code:0}
+    return url.endsWith('/run-1') ? detail : emptyRuns
+  })
+  show('finance', '/admin/reconciliation', true)
+  const manifest = JSON.stringify({date:'2026-12-17',scope:'all',complete:true,total:0,pages:['data.json']})
+  const page = JSON.stringify({state:'OK',body:{data:[],total:0}})
+  for (const [label,filename,text] of [['选择 manifest.json','manifest.json',manifest],['选择全部分页文件','data.json',page]]) {
+    const input=screen.getByLabelText(label)
+    Object.defineProperty(input,'files',{configurable:true,value:[new File([text],filename)]})
+    fireEvent.change(input)
+  }
+  await screen.findByText('1 / 1')
+  for (const cancel of [true,false]) {
+    fireEvent.click(screen.getByText('确认提交核对'))
+    const submit = await screen.findByRole('button',{name:'确认上传并核对'})
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox',{name:/我已核实清单/}))
+    expect(submit).toBeEnabled()
+    if (cancel) {
+      fireEvent.click(screen.getByText('返回修改'))
+      await waitFor(()=>expect(screen.queryByRole('dialog')).toBeNull())
+    } else fireEvent.click(submit)
+  }
+  await screen.findByText(/上传核对完成/)
+  const writes=request.mock.calls.filter(([,body])=>body)
+  expect(writes).toHaveLength(1)
+  expect(writes[0][1]).toEqual({date:'2026-12-17',manifest,pages:{'data.json':page},source_confirmed:true})
 })

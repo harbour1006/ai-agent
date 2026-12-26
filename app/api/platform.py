@@ -107,7 +107,26 @@ async def workspace(request: Request):
         counts = dict(
             (await db.execute(select(Tenant.status, func.count()).group_by(Tenant.status))).all()
         )
+        totals = {}
+        if actor.reports_open:
+            if request.query_params:
+                raise forbidden()
+            from app.db.models import Customer, OperatingScope, UsageRecord
+
+            n, tokens = (
+                await db.execute(
+                    select(
+                        func.count(UsageRecord.id),
+                        func.sum(UsageRecord.prompt_tokens + UsageRecord.completion_tokens),
+                    )
+                    .select_from(UsageRecord)
+                    .join(Customer, Customer.id == UsageRecord.customer_id)
+                    .join(OperatingScope, OperatingScope.tenant_id == Customer.tenant_id)
+                )
+            ).one()
+            totals = dict(requests=n, tokens=int(tokens or 0))
         return dict(
+            **totals,
             id=actor.id,
             total=sum(counts.values()),
             active=counts.get("active", 0),

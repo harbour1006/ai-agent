@@ -1,10 +1,132 @@
-# 河北OPC Token平台（MT-C + MT-D：隔离采购与同名异价演练）
+# 河北OPC Token平台（MT-E + MT-F：企业资金与离线经营验收）
 
 OpenAI 兼容的透传代理：客户端只需修改 `base_url` 与 `api_key`，即可通过本网关调用 MoMA 上的 DeepSeek 模型（流式 / 非流式）。客户使用网关签发的 Key，按 Key 限制模型、频率和并发；网关对上游有并发闸门和公平排队。每个转发的请求都留下一条用量记录并算出金额；客户按预付余额使用，请求前预扣、结束后结算，余额不足返回 402。需求见 `PRD.md`，阶段范围见 `STAGE-1-TASKS.md` 至 `STAGE-5-TASKS.md` 和 `STAGE-7-TASKS.md`（阶段 6 暂缓），上游事实见 `docs/UPSTREAM_NOTES.md`，决策记录见 `docs/DECISIONS.md`。
 
 > **仅本机隔离验收，不得公网部署。** MT-A 是身份隔离，不是多租户经营上线。下列旧阶段命令为历史参考，不能照搬到 `0010` 或业务库。旧全局管理员、YAML 回退、单账号对账及启动命令不适用于多租户切换。见[入口盘点、映射与恢复](docs/MT_A_ENTRIES.md)、[交接索引](docs/PROJECT_STATUS.md)、[MT-A 任务](MT-A-TASKS.md)。
 
-MT-A 已验收（`e8c022f`，仓库迁移 `0010`）。后续按 D-070 分三批：**[MT-B](MT-B-TASKS.md) → MT-C+MT-D → MT-E+MT-F**。MT-B 已验收（`bf834c1`，`0011`）。[第二批任务](MT-CD-TASKS.md) 已授权，迁移 `0012` / `0013`，待负责人验收。普通启动和 B 模式不开放 A/B 调用；下方 CD 专用程序只接本机假上游。 参见[入口、23 表、迁移审批和 RLS 评估](docs/MT_B_ENTRIES.md)。
+MT-A 已验收（`e8c022f`，仓库迁移 `0010`）。后续按 D-070 分三批：**[MT-B](MT-B-TASKS.md) → MT-C+MT-D → MT-E+MT-F**。MT-B 已验收（`bf834c1`，`0011`）。[第二批](MT-CD-TASKS.md) 已验收（`f5c7f5b`，迁移 `0012` / `0013`）。[第三批](MT-EF-TASKS.md) 已通过本机验收（`0014` / `0015`）。[8G 官网与接入文档](STAGE-8G-TASKS.md) 目前仅有任务草案，未授权开发。普通启动和 B 模式不开放 A/B 调用；下方 CD 专用程序只接本机假上游。 参见[入口、23 表、迁移审批和 RLS 评估](docs/MT_B_ENTRIES.md)。
+
+## MT-E + MT-F 手动验收（WSL / Bash）
+
+**务必使用 `PORTAL_EXERCISE=ef`。** CD 的「测试账户」预置 10 元，EF 的甲乙企业从 **0 元** 开始，需模拟充值后才能消费。EF 使用应用资金表，但仅接本机假上游、模拟收银台和合成数据。不要输入真实凭据，不使用业务库、常规网关启动命令或旧数据库。正常退出后临时库删除；不要在验收中途重启。
+
+### 1. 启动和账号
+
+首次安装在仓库根目录运行 `uv sync --frozen` 和 `(cd frontend && npx --yes pnpm@10.15.1 install --frozen-lockfile)`。检查 18088、15173 空闲；若占用，不接管原服务，设置 `PORTAL_ALT_PORTS=1`，以下端口改为 18089、15174。
+
+终端一：
+
+```bash
+cd ~/AiAgent
+(
+  set -eu
+  unset TEST_DATABASE_URL MT_REPLICA_URL MT_ISOLATED_TENANT_ID MT_B_TENANTS MT_C_EXERCISE MT_C_INFERENCE MT_EF_TENANT_ID MT_EF_INVENTORY
+  export PORTAL_EXERCISE=ef PORTAL_ALT_PORTS=0 PORTAL_TEST_DIR="$(mktemp -d)"
+  export DATABASE_URL='sqlite+aiosqlite:///:memory:' ALERT_WEBHOOK_URL='' RUN_LIVE_TESTS=0
+  export UPSTREAM_API_KEY='' UPSTREAM_API_KEYS='{}' MOCK_PAYMENT_ENABLED=false
+  export E2E_MOCK_SECRET="$(uv run --offline python -c 'import secrets; print(secrets.token_hex(32))')"
+  read -rsp '设置临时登录密码（12～128字符）：' E2E_PASS; printf '\n'; export E2E_PASS
+  uv run --offline python -m tests.portal_server
+  rmdir "$PORTAL_TEST_DIR" 2>/dev/null || true
+)
+```
+
+终端二：
+
+```bash
+cd ~/AiAgent/frontend
+API_ORIGIN=http://127.0.0.1:18088 npx --offline pnpm@10.15.1 exec vite --host 127.0.0.1 --port 15173 --strictPort
+```
+
+浏览器打开 `http://127.0.0.1:15173/login`。`platform` 平台、`admin` 自营、`exercise-a` 甲方、`exercise-b` 乙方使用终端一临时口令。分别用独立浏览器配置文件，或退出后换号，不要在同一配置文件多个标签中同时登录。先记录平台请求与 Token 合计、自营余额和报表，稍后按**增量**核对。平台不能访问租户资金、客户明细或经营审计。
+
+### 2. 两个租户各做一次
+
+1. 甲乙管理员分别进入「采购管理」→「绑定账号」选版本 1 →「登记订购」→「启用渠道」，逐次填写原因、勾选核对后确认，看到「已启用 · 已就绪」。两边别名都是 `local`，但绑定不同模拟账号。
+2. 「模型管理」→「新建模型」。两边对外 ID 必须同为 `shared-flash`，展示名称自定，默认输出上限 `2048`。按下表填六价，填写变更原因、预览、确认提交，**再单独上架**。在「价格管理」核实售价。单价：元/百万 Token。
+
+| 租户 | 售价（输入 / 缓存 / 输出） | 成本（输入 / 缓存 / 输出） |
+|---|---|---|
+| `exercise-a` | 3.00 / 0.06 / 12.00 | 2.00 / 0.04 / 8.00 |
+| `exercise-b` | 4.00 / 0.08 / 16.00 | 2.00 / 0.04 / 8.00 |
+
+3. 在两边「上游余额」分别录入 100 和 75 元的模拟快照，观测时间用当前时间。先录快照再调用。此数不是企业充值，不是厂商实付。
+4. 「客户管理」分别打开甲方一企和乙方一企 →「编辑授权策略」。开启自助，选择 `shared-flash`，60 RPM、5 并发、3 把有效 Key。两项 Key 资金权限默认关闭；本次仅甲方一企勾选「允许 Key 查询企业余额」，双方都不要勾选「允许 Key 创建和查询模拟充值订单」。填写变更原因 →「预览变更」→「确认保存策略」。必须看到「企业策略已复核」，这不是签发 Key。B/CD 的旧 Key 仍占名额，不得转正。
+5. 从企业详情点「邀请登录」，甲方一企邀请 `a101`、`a102`，甲方二企邀请 `a201`，乙方一企邀请 `b101`。每人使用唯一邮箱（用户名加 `@example.org`），复制一次性链接到独立窗口激活并设置新密码。甲方二企不授权、不调用，只做充值对照。
+
+### 3. 充值前后各测一次
+
+在 `a101`、`b101` 各自的「API Key 管理」新建企业消费 Key，选择 `shared-flash`。只在本机使用明文，勿放到聊天、脚本、截图、终端历史或日志。**推荐逐家验收**：终端三运行下面命令后粘贴一把新 Key；脚本会先验证零余额，暂停等你在网页充值。若明文窗口已关闭而没有取得 Key，可核实列表后吊销并重签。
+
+```bash
+cd ~/AiAgent
+uv run --offline python -I -c '
+import getpass, httpx
+key = getpass.getpass("仅粘贴本次 EF 企业虚拟 Key：")
+with httpx.Client(base_url="http://127.0.0.1:18088", trust_env=False, follow_redirects=False,
+                  headers={"Authorization":"Bearer "+key}) as c:
+    models=c.get("/v1/models")
+    print("模型列表",models.status_code)
+    if models.status_code!=200 or "shared-flash" not in [m["id"] for m in models.json()["data"]]:
+        raise SystemExit("未取得授权模型，请先检查渠道、上架、策略和 Key。")
+    print("Key 查余额",c.get("/v1/balance").status_code)
+    def call():
+        r=c.post("/v1/chat/completions",json={"model":"shared-flash","messages":[{"role":"user","content":"test"}],"max_tokens":50})
+        print("调用状态",r.status_code,"网关请求 ID",r.headers.get("x-request-id"))
+        return r.status_code
+    if call()!=402: raise SystemExit("不是预期的零余额 402，请先检查，勿重复调用。")
+    input("请在该企业网页完成 10 元模拟充值并核实到账，再按回车：")
+    if call()!=200: raise SystemExit("调用未成功，请先核实订单、余额及调用记录。")
+'
+```
+
+- 第一次返回：模型列表 200；甲查余额 200，乙查余额 403；**模型调用 402 是正确结果**，不转发、无扣款。不要拿 402 当登录失败。已充值的企业不要再运行整段脚本；第一笔请求若直接成功会产生消费。
+- 脚本暂停时，关闭一次性明文弹窗，网页进入「订单与充值」→ 输入 `10` →「创建模拟订单」→「确认下单」→「前往模拟收银台」→「模拟支付成功」。看到「充值成功 · 已入账」后回到控制台刷新。此时企业余额 10 元，净消费 0，采购快照不变。网页充值不需要打开 Key 下单权限。甲方一企的另一人应同步看到 10 元，其他企业不会变化。此时回终端按一次回车。
+- 换另一家企业重复上述流程。`a201` 只在网页模拟充值 10 元，不执行模型脚本。原本余额为零的三家各充值一次，不要给同一企业两个员工各充一次。
+
+### 4. 核对结果与冲正
+
+| 查看位置 | 预期结果（尚未冲正） |
+|---|---|
+| `a101`、`a102` 余额、流水及用量 | 共享同一笔消费 711 微元，余额均为 9.999289 元，冻结 0 |
+| `a201` 余额、流水 | 10.000000 元，无消费 |
+| `b101` 余额、流水 | 消费 948 微元，余额 9.999052 元，冻结 0 |
+| 甲租户「经营报表」 | 净消费 0.000711，成本 0.00047400，估算毛利 0.00023700；上游估算剩余 99.99952600 |
+| 乙租户「经营报表」 | 净消费 0.000948，成本 0.00047400，估算毛利 0.00047400；上游估算剩余 74.99952600 |
+| `platform`、`admin` | 平台合计增加 2 次请求、174 Token，不显示经营金额；自营账不变 |
+
+1. 两边管理员分别看「资金管理」「模拟订单」「用量查询」「经营报表」「上游余额」「审计」。切换浏览器、刷新、后退，核实没有他方客户、订单、请求或缓存。甲方运营只看脱敏结果；财务有资金权限但看不到 Key；企业看不到成本、采购凭据、上游 ID。替换异域订单或流水详情 ID 应为 404，平台访问 `/api/admin/funds` 应为 403。用浏览器 390px 宽度复查。
+2. **只冲正甲方一企的消费，不要选充值入账**：「资金管理」进入该企业 → 找到 −0.000711 元消费 →「全额冲正」→ 填操作原因 →「预览变动」→「确认记账」。A1 两人余额都回到 10 元，A2 和乙方不变，原流水保留，不能再次冲正。甲当日净消费 0、历史估算成本 0.00047400、估算毛利 −0.00047400，毛利率不适用。上游估算余额不回补。跨北京时间零点请分别按入账日和请求日检查。
+
+### 5. 离线日账手验与退出
+
+在新的合成演示库中，甲乙各用一份**仅限本机演示**的完整日账。下方命令在仓库外创建专用目录，复制现有脱敏夹具，并生成一份改变输出 Token 的修订版；不接入厂商或业务库。示例日期 `2026-12-17` 用于验证缺本地记录的差异流程，**不是刚才消费日的真实账单**。同日同 ID 正常配对与差异通过 `tests/test_mt_e.py` 另验。
+
+```bash
+cd ~/AiAgent
+python3 -I - <<'PY'
+import json, tempfile
+from pathlib import Path
+folder = Path(tempfile.mkdtemp(prefix='ef-export-'))
+source = Path('tests/fixtures/upstream_detail/detail_2026-12-17.json')
+for name in ('alpha','beta','alpha-change'):
+    target=folder/name
+    target.mkdir()
+    page=json.loads(source.read_text())
+    if name=='alpha-change':
+        row=page['body']['data'][0]
+        row['completionTokens']+=1
+        row['totalTokens']+=1
+    manifest=dict(date='2026-12-17',scope='all',complete=True,total=2,pages=['page.json'])
+    (target/'manifest.json').write_text(json.dumps(manifest))
+    (target/'page.json').write_text(json.dumps(page))
+print(folder)
+PY
+```
+
+- 「对账管理」选择对应目录的 `manifest.json` 和 `page.json`，点「确认提交核对」，核实本次合成来源再勾选来源确认 →「确认上传并核对」。甲上传 `alpha`，乙上传 `beta`。同样内容的批次 ID 应不同；甲重复上传相同文件复用原批次，乙不能查看甲的详情。按所选日期查找批次，不要只查最近 7 天。
+- 甲追加复核说明，再上传 `alpha-change`。应生成新批次，前序为甲的原批次，乙不变。差异和复核不自动调账。务必区分缺文件、合法空账和零差异；清单只声明来源，不能自动证明厂商账号归属。
+- 记录不含凭据的验收结果；本人启动的前后端分别 `Ctrl+C`。临时目录只放演练文件，退出后自行核对处置。严禁复制演示库用于真实经营。更多审批、迁移、CLI 和故障处置见 [EF 入口](docs/MT_EF_ENTRIES.md)。
 
 ## MT-C + MT-D 手动验收（WSL / Bash）
 

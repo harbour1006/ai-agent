@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import metering
+from app.core import metering, report_scope
 from app.core.billing import to_micro
 from app.db.models import (
     HOLD_HELD,
@@ -174,6 +174,8 @@ async def _check_charges(
         select(LedgerEntry, linked)
         .outerjoin(UsageRecord, UsageRecord.request_id == LedgerEntry.request_id)
         .where(
+            *report_scope.companies(LedgerEntry.customer_id),
+            *report_scope.requests(LedgerEntry.request_id),
             LedgerEntry.entry_type == LEDGER_CHARGE,
             ((linked >= start) & (linked < end))
             | (
@@ -199,6 +201,8 @@ async def _check_charges(
 
     pending = set()
     stmt = select(BalanceHold).where(
+        *report_scope.companies(BalanceHold.customer_id),
+        *report_scope.requests(BalanceHold.request_id),
         BalanceHold.status == HOLD_HELD,
         BalanceHold.created_at >= start,
         BalanceHold.created_at < end,
@@ -220,8 +224,10 @@ async def _check_charges(
         if not entries:
             if (
                 expected
-                and effective is not None
-                and _utc(row.started_at) >= effective
+                and (
+                    report_scope.operating_owner.get()
+                    or (effective is not None and _utc(row.started_at) >= effective)
+                )
                 and row.request_id not in pending
             ):
                 findings.append(_finding("missing_charge", "error", row, expected_micro=expected))
@@ -272,7 +278,12 @@ async def compare(
     day = timedelta(days=1)
     stmt = (
         select(UsageRecord)
-        .where(UsageRecord.started_at >= start - day, UsageRecord.started_at < end + day)
+        .where(
+            *report_scope.companies(UsageRecord.customer_id),
+            *report_scope.requests(UsageRecord.request_id),
+            UsageRecord.started_at >= start - day,
+            UsageRecord.started_at < end + day,
+        )
         .order_by(UsageRecord.request_id)
     )
     local = defaultdict(list)
@@ -368,6 +379,14 @@ async def compare(
             paired += 1
             adjacent += not start <= _utc(owner.started_at) < end
             issue = _check_pair(owner, detail)
+            if (
+                report_scope.operating_owner.get()
+                and not issue
+                and owner.upstream_model_reported == _FLASH
+            ):
+                issue = _finding(
+                    "needs_review", "review", owner, detail, reasons=["unverified_id_mapping"]
+                )
             if issue:
                 findings.append(issue)
             else:

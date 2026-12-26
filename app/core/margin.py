@@ -10,6 +10,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core import report_scope
 from app.core.billing import to_micro
 from app.db.models import (
     LEDGER_CHARGE,
@@ -50,6 +51,7 @@ async def usage_totals(
     customer: UUID | None = None,
     model: str | None = None,
     billing_effective_at: datetime | None = None,
+    procurement=False,
 ) -> UsageTotals:
     u, charge = UsageRecord, LedgerEntry
     query = (
@@ -72,8 +74,10 @@ async def usage_totals(
                 charge.entry_type == LEDGER_CHARGE,
             ),
         )
-        .where(u.started_at < end)
+        .where(*report_scope.companies(u.customer_id), u.started_at < end)
     )
+    if procurement:
+        query = query.where(*report_scope.requests(u.request_id))
     if start is not None:
         query = query.where(u.started_at >= start)
     if customer is not None:
@@ -167,6 +171,7 @@ async def margin_report(
             ),
         )
         .where(
+            *report_scope.companies(entry.customer_id),
             entry.created_at >= start,
             entry.created_at < end,
             (entry.entry_type == LEDGER_CHARGE)

@@ -754,3 +754,116 @@ class ExerciseKey(Base):
             ["exercise_grants.tenant_id", "exercise_grants.customer_id"],
         ),
     )
+
+
+class OperatingScope(Base):
+    __tablename__ = "operating_scopes"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("purchase_permits.tenant_id"), primary_key=True
+    )
+    subject: Mapped[uuid.UUID] = mapped_column(unique=True)
+    __table_args__ = (UniqueConstraint("tenant_id", "subject"),)
+
+
+class Merchant(Base):
+    __tablename__ = "mock_merchants"
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("operating_scopes.tenant_id"), primary_key=True
+    )
+    identity: Mapped[str] = mapped_column(String(128), unique=True)
+    version: Mapped[int]
+    __table_args__ = (CheckConstraint("version>0"),)
+
+
+class FundsGrant(Base):
+    __tablename__ = "funds_grants"
+    customer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("customer_policies.customer_id"), primary_key=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operating_scopes.tenant_id"))
+    revision: Mapped[int]
+    epoch: Mapped[int] = mapped_column(default=1)
+    allow_balance: Mapped[bool] = mapped_column(default=False)
+    allow_topup: Mapped[bool] = mapped_column(default=False)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "customer_id"], ["customers.tenant_id", "customers.id"]),
+        UniqueConstraint("tenant_id", "customer_id"),
+    )
+
+
+class OperatingKey(Base):
+    __tablename__ = "operating_keys"
+    key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"), primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    customer_id: Mapped[uuid.UUID]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "customer_id"], ["funds_grants.tenant_id", "funds_grants.customer_id"]
+        ),
+    )
+
+
+class RequestScope(Base):
+    __tablename__ = "request_scopes"
+    request_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    subject: Mapped[uuid.UUID]
+    customer_id: Mapped[uuid.UUID]
+    key_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("api_keys.id"))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "customer_id"], ["customers.tenant_id", "customers.id"]),
+        ForeignKeyConstraint(
+            ["tenant_id", "subject"], ["operating_scopes.tenant_id", "operating_scopes.subject"]
+        ),
+    )
+
+
+class OrderScope(Base):
+    __tablename__ = "order_scopes"
+    order_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("mock_merchants.tenant_id"))
+    customer_id: Mapped[uuid.UUID]
+    merchant: Mapped[str] = mapped_column(String(128))
+    version: Mapped[int]
+    origin: Mapped[str] = mapped_column(String(16))
+    __table_args__ = (
+        ForeignKeyConstraint(["tenant_id", "customer_id"], ["customers.tenant_id", "customers.id"]),
+        CheckConstraint("origin IN ('api','web','cli','legacy') AND version>0"),
+    )
+
+
+class RunScope(Base):
+    __tablename__ = "run_scopes"
+    run_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    subject: Mapped[uuid.UUID]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "subject"], ["operating_scopes.tenant_id", "operating_scopes.subject"]
+        ),
+        Index("ix_run_scope_owner", "tenant_id", "subject"),
+    )
+
+
+class SnapshotScope(Base):
+    __tablename__ = "snapshot_scopes"
+    snapshot_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    tenant_id: Mapped[uuid.UUID]
+    subject: Mapped[uuid.UUID]
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["tenant_id", "subject"], ["operating_scopes.tenant_id", "operating_scopes.subject"]
+        ),
+        Index("ix_snapshot_scope_owner", "tenant_id", "subject"),
+    )
+
+
+class Dispatch(Base):
+    """One-way send boundary: lacking this row proves the EF hold never left the gateway."""
+
+    __tablename__ = "request_dispatches"
+    request_id: Mapped[str] = mapped_column(
+        ForeignKey("request_scopes.request_id"), primary_key=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

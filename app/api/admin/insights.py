@@ -15,7 +15,7 @@ from app.api.admin.reads import Reader
 from app.api.admin.writes import _token
 from app.api.auth import require_csrf
 from app.api.auth.sessions import authenticated
-from app.core import catalog, insights
+from app.core import catalog, insights, report_scope
 from app.core.admin_operations import AdminOperations
 from app.core.errors import GatewayError
 from app.core.invitations import lock_admin
@@ -79,6 +79,7 @@ class RunQuery(RangeQuery):
 
 
 class UploadBody(BaseModel):
+    source_confirmed: bool = Field(default=False, strict=True)
     model_config = ConfigDict(extra="forbid")
     date: date
     manifest: str
@@ -192,7 +193,13 @@ def _run_item(run: ReconciliationRun, actor) -> dict:
         "rules_version": run.rules_version,
         "started_at": insights.dstr(run.started_at),
         "finished_at": insights.dstr(run.finished_at),
-        "summary": summary if actor.role != "operator" else insights.redact_run_summary(summary),
+        "summary": (
+            {k: v for k, v in summary.items() if k != "keys"}
+            if actor.role == "finance" and actor.reports_open
+            else summary
+        )
+        if actor.role != "operator"
+        else insights.redact_run_summary(summary),
     }
     if actor.role != "operator":
         item.update(
@@ -211,6 +218,7 @@ async def reconciliation_runs(
     settings = request.app.state.proxy.settings
     env = insights.web_environment(settings)
     query = select(ReconciliationRun).where(
+        *report_scope.batches(ReconciliationRun.id),
         ReconciliationRun.environment == env,
         ReconciliationRun.period_start >= interval.start,
         ReconciliationRun.period_start < interval.end,
@@ -240,7 +248,11 @@ async def reconciliation_run_detail(request: Request, actor: Reader, run_id: UUI
     settings = request.app.state.proxy.settings
     env = insights.web_environment(settings)
     async with request.app.state.sessions() as db:
-        run = await db.get(ReconciliationRun, run_id)
+        run = await db.scalar(
+            select(ReconciliationRun).where(
+                *report_scope.batches(ReconciliationRun.id), ReconciliationRun.id == run_id
+            )
+        )
         if not run or run.environment != env:
             raise missing()
         result = _run_item(run, actor)
@@ -308,7 +320,11 @@ async def reconciliation_run_detail(request: Request, actor: Reader, run_id: UUI
                 "request_id": f.request_id,
                 "upstream_request_id": f.upstream_request_id,
                 "customer_id": f.customer_id,
-                "key_id": f.key_id,
+                **(
+                    {"key_id": f.key_id}
+                    if actor.role != "finance" or not actor.reports_open
+                    else {}
+                ),
                 "model": f.model,
                 "details": f.details,
                 "created_at": insights.dstr(f.created_at),
@@ -344,6 +360,19 @@ def _check_upload_limits(body: UploadBody) -> None:
         )
 
 
+def reauthorize(request, actor):
+    async def recheck(db):
+        current, _, _ = await authenticated(request, db)
+        if (
+            current.id != actor.id
+            or current.tenant_id != actor.tenant_id
+            or current.role not in ("finance", "super_admin")
+        ):
+            raise forbidden()
+
+    return recheck
+
+
 @router.post("/reconciliation/upload")
 async def upload_reconciliation(request: Request, body: UploadBody):
     require_csrf(request)
@@ -354,6 +383,10 @@ async def upload_reconciliation(request: Request, body: UploadBody):
         if actor.role not in ("super_admin", "finance"):
             raise forbidden()
     _token(request)  # require an idempotency header for browser retries
+    if actor.reports_open and not body.source_confirmed:
+        raise GatewayError(
+            400, "请确认本租户采购账号与完整日账来源", "invalid_request_error", "source_required"
+        )
     _check_upload_limits(body)
     try:
         rows, source = load_day_upload(body.date, body.manifest, body.pages)
@@ -365,8 +398,15 @@ async def upload_reconciliation(request: Request, body: UploadBody):
         raise GatewayError(413, "单日记录数量超过限制", "invalid_request_error", "upload_too_large")
     sessions = request.app.state.sessions
     ops = insights.operations_settings(settings)
+    ops.recheck = reauthorize(request, actor)
     try:
-        return await execute_upload(sessions, ops, body.date, str(actor.id), rows, source)
+        result = await execute_upload(sessions, ops, body.date, str(actor.id), rows, source)
+        if actor.role == "finance" and actor.reports_open:
+            result = {
+                **result,
+                "summary": {k: v for k, v in result["summary"].items() if k != "keys"},
+            }
+        return result
     except (SQLAlchemyError, OSError, TimeoutError):
         raise GatewayError(
             503, "对账执行暂不可用，请稍后重试", "server_error", "reconciliation_unavailable"
@@ -392,6 +432,7 @@ async def review_finding(request: Request, body: FindingReview, finding_id: UUID
             body.reason,
             body.conclusion,
             source="web",
+            recheck=reauthorize(request, actor) if actor.reports_open else None,
         )
     except ValueError as exc:
         if str(exc) == "unknown finding":
@@ -430,7 +471,10 @@ async def upstream_balances(request: Request, actor: Reader, account: str = "def
         snapshots = (
             await db.scalars(
                 select(UpstreamBalanceSnapshot)
-                .where(UpstreamBalanceSnapshot.account == account)
+                .where(
+                    *report_scope.snapshots(UpstreamBalanceSnapshot.id),
+                    UpstreamBalanceSnapshot.account == account,
+                )
                 .order_by(
                     UpstreamBalanceSnapshot.observed_at.desc(),
                     UpstreamBalanceSnapshot.created_at.desc(),
@@ -443,11 +487,17 @@ async def upstream_balances(request: Request, actor: Reader, account: str = "def
     usage = estimate.usage
     notes = [
         "非官方实时余额，仅为基于人工快照与本地估算成本的参考值。",
-        "假设历史调用均归属该上游账号，未计站外调用，价格档位未确认。",
+        "仅计已核实采购归属的消耗，不含未知历史和站外调用，分时价格未确认。"
+        if actor.reports_open
+        else "假设历史调用均归属该上游账号，未计站外调用，价格档位未确认。",
         "充值或校准后请录入新快照；旧快照不会修改或删除。",
     ]
     if estimate.observed_at is None:
-        notes.append("暂无快照，仅报告全部历史估算消耗。")
+        notes.append(
+            "暂无快照，仅报告已核实归属的历史估算消耗。"
+            if actor.reports_open
+            else "暂无快照，仅报告全部历史估算消耗。"
+        )
     if usage.missing_cost:
         notes.append("存在缺失成本记录，估算剩余金额仅扣除已知成本。")
     return {
@@ -518,7 +568,12 @@ async def record_upstream_balance(request: Request, body: SnapshotBody):
             ops = AdminOperations(db, actor, [])
             record = await ops._submission("upstream.snapshot", token, payload)
             if record.resource_id:
-                snapshot = await db.get(UpstreamBalanceSnapshot, record.resource_id)
+                snapshot = await db.scalar(
+                    select(UpstreamBalanceSnapshot).where(
+                        *report_scope.snapshots(UpstreamBalanceSnapshot.id),
+                        UpstreamBalanceSnapshot.id == record.resource_id,
+                    )
+                )
                 if snapshot is None:
                     raise GatewayError(
                         409,

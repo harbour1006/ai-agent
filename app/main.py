@@ -76,7 +76,13 @@ class RequestIdMiddleware:
                     MutableHeaders(scope=message)["Cache-Control"] = "no-store"
             await send(message)
 
-        await self.app(scope, receive, send_with_request_id)
+        from app.core.tenancy import operating_owner
+
+        token = operating_owner.set(None)
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            operating_owner.reset(token)
 
 
 _STATUS_CODES = {404: "not_found", 405: "method_not_allowed"}
@@ -98,9 +104,23 @@ def create_app(
         configure_logging()
         engine = create_engine(resolved.database_url.get_secret_value())
         sessions = create_session_factory(engine)
+        from app.core.operating import Operating
+
+        operating = exercise if isinstance(exercise, Operating) else None
+        if not operating:
+            from sqlalchemy import inspect, select
+
+            from app.db.models import OperatingScope
+
+            async with sessions() as db:
+                if await db.run_sync(
+                    lambda s: inspect(s.connection()).has_table("operating_scopes")
+                ) and await db.scalar(select(OperatingScope.tenant_id).limit(1)):
+                    raise RuntimeError("EF database requires explicit operational binding")
+        app.state.operating = operating
         app.state.exercise = exercise
         if exercise:
-            sessions.configure(info={"exercise": exercise})
+            sessions.configure(info={"exercise": exercise, "operating": operating})
         app.state.sessions = sessions
         app.state.web_origin = resolved.web_origin
         app.state.login_limiter = LoginLimiter()
@@ -116,7 +136,9 @@ def create_app(
             # Single instance: no request of ours is in flight yet, so every held hold is stale.
             async with sessions() as db:
                 compatible = await verified(db, active=False)
-            if compatible:
+            if operating:
+                settler = operating.settler
+            elif compatible:
                 await settler.recover()
                 await settler.sweep(older_than_seconds=0)
                 settler.start_sweeper()
@@ -137,8 +159,10 @@ def create_app(
             )
             monitor = None
             if compatible and resolved.mock_payment_enabled:
-                app.state.payments = Payments(sessions, resolved, alerter)
-                app.state.balances = BalanceRepository(sessions)
+                app.state.payments = operating or Payments(sessions, resolved, alerter)
+                app.state.balances = (
+                    operating.balances if operating else BalanceRepository(sessions)
+                )
                 if not getattr(app.state, "mock_routes", False):
                     app.include_router(topups.router)
                     app.state.mock_routes = True

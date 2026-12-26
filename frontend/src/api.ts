@@ -5,6 +5,8 @@ export type User = {
   display_name: string
   tenant_id?: string | null
   business_open?: boolean
+  funds_open?: boolean
+  reports_open?: boolean
   enterprise_open?: boolean
   procurement_open?: boolean
   directory_open?: boolean
@@ -15,6 +17,12 @@ export type User = {
   last_login_at: string | null
   status: string
 }
+
+// Explicit denials take precedence, even on a legacy self-operated workspace.
+export const hasFunds = (user: User) => (user.funds_open ?? user.business_open) === true
+export const hasReports = (user: User) => user.reports_open === undefined
+  ? user.business_open === true
+  : user.reports_open === true && hasFunds(user) && (user.business_open === true || (user.directory_open === true && user.enterprise_open === true))
 
 export class ApiError extends Error {
   readonly status: number

@@ -11,10 +11,10 @@ from app.api.admin import Manager, forbidden, missing, no_store, write
 from app.api.admin.writes import Empty, Limit, NewCustomer, _token
 from app.core.admin_operations import AdminOperations
 from app.core.audit import record_audit
-from app.core.directory import confirmed
+from app.core.directory import confirmed, grant_type
 from app.core.errors import GatewayError
 from app.core.tenancy import grant_ids
-from app.db.models import KEY_ACTIVE, ApiKey, Customer, CustomerPolicy, TestGrant
+from app.db.models import KEY_ACTIVE, ApiKey, Customer, CustomerPolicy
 from app.db.repo import key_settings
 
 
@@ -48,6 +48,8 @@ class Confirmation(Empty):
 
 
 class PolicyChange(Confirmation):
+    allow_balance: bool | None = Field(None, strict=True)
+    allow_topup: bool | None = Field(None, strict=True)
     revision: int = Field(strict=True, ge=0, le=2147483646)
     self_service: bool = Field(strict=True)
     allowed_models: list[str] = Field(min_length=1)
@@ -87,7 +89,9 @@ def settings(policy):
             max_keys=3,
         )
     return {
-        k: getattr(policy, k) for k in PolicyChange.model_fields if k not in ("confirmed", "reason")
+        k: getattr(policy, k)
+        for k in PolicyChange.model_fields
+        if k not in ("confirmed", "reason", "allow_balance", "allow_topup")
     }
 
 
@@ -108,7 +112,15 @@ async def read_policy(request: Request, actor: Manager, customer_id: UUID):
             )
         )
         keys = await active_keys(db, customer_id, actor.tenant_id)
+        permissions = {}
+        if actor.funds_open and actor.directory_open:
+            grant = await db.get(grant_type(db), customer_id)
+            permissions = dict(
+                allow_balance=bool(grant and grant.allow_balance),
+                allow_topup=bool(grant and grant.allow_topup),
+            )
         return dict(
+            **permissions,
             **(
                 {"confirmed": await confirmed(db, actor.tenant_id, policy)}
                 if actor.directory_open
@@ -133,8 +145,16 @@ async def update_policy(request: Request, customer_id: UUID, body: PolicyChange)
             )
         ):
             raise missing()
+        permission_fields = {"allow_balance", "allow_topup"}
+        if (
+            not (actor.funds_open and actor.directory_open)
+            and body.model_fields_set & permission_fields
+        ):
+            raise forbidden()
         record = await AdminOperations(db, actor, [])._submission(
-            "policy.save", _token(request), dict(customer=str(customer_id), **body.model_dump())
+            "policy.save",
+            _token(request),
+            dict(customer=str(customer_id), **body.model_dump(exclude_none=True)),
         )
         if record.resource_id:
             return {"replayed": True, "revision": body.revision + 1}
@@ -185,16 +205,18 @@ async def update_policy(request: Request, customer_id: UUID, body: PolicyChange)
             if not db.info["exercise"].permits(actor.tenant_id, customer_id):
                 raise forbidden()
             await db.flush()
-            grant = await db.get(TestGrant, customer_id)
+            grant = await db.get(grant_type(db), customer_id)
             if grant:
                 grant.revision = policy.revision
                 grant.epoch += 1
             else:
-                db.add(
-                    TestGrant(
-                        tenant_id=actor.tenant_id, customer_id=customer_id, revision=policy.revision
-                    )
+                grant = grant_type(db)(
+                    tenant_id=actor.tenant_id, customer_id=customer_id, revision=policy.revision
                 )
+                db.add(grant)
+            if actor.funds_open:
+                grant.allow_balance = bool(body.allow_balance)
+                grant.allow_topup = bool(body.allow_topup)
         record_audit(
             db,
             str(actor.id),
@@ -204,7 +226,8 @@ async def update_policy(request: Request, customer_id: UUID, body: PolicyChange)
             {
                 "source": "web",
                 "before": before,
-                "after": settings(policy),
+                "after": settings(policy)
+                | body.model_dump(include=permission_fields, exclude_none=True),
                 "reason": body.reason,
                 "active_keys": len(keys),
             },

@@ -17,7 +17,7 @@ from sqlalchemy.orm import aliased
 from app.config import Settings
 from app.core.errors import GatewayError
 from app.core.margin import BEIJING, margin_report, utc
-from app.core.tenancy import legacy_scope
+from app.core.tenancy import business_scope
 from app.db.admin_queries import legacy_enterprises
 from app.db.models import (
     LEDGER_CHARGE,
@@ -37,6 +37,7 @@ FINANCIAL_AUDIT_ACTIONS = frozenset(
         "balance.debit",
         "ledger.reverse",
         "topup.create",
+        "topup.credit",
         "reconcile.run",
         "reconcile.reuse",
         "reconcile.review",
@@ -244,7 +245,7 @@ async def list_usage(
     query = (
         select(u, c.name.label("customer_name"), k.name.label("key_name"))
         .select_from(u)
-        .join(c, (c.id == u.customer_id) & c.tenant_id.in_(legacy_scope()))
+        .join(c, (c.id == u.customer_id) & c.tenant_id.in_(business_scope()))
         .outerjoin(k, (k.id == u.key_id) & (k.customer_id == c.id) & (k.tenant_id == c.tenant_id))
     )
     query = filters.apply(query)
@@ -271,7 +272,7 @@ async def usage_detail(db: AsyncSession, actor, usage_id: UUID) -> dict | None:
         await db.execute(
             select(u, c.name.label("customer_name"), k.name.label("key_name"))
             .select_from(u)
-            .join(c, (c.id == u.customer_id) & c.tenant_id.in_(legacy_scope()))
+            .join(c, (c.id == u.customer_id) & c.tenant_id.in_(business_scope()))
             .outerjoin(
                 k, (k.id == u.key_id) & (k.customer_id == c.id) & (k.tenant_id == c.tenant_id)
             )
@@ -426,7 +427,7 @@ async def operations_report(
     names = dict(
         (
             await db.execute(
-                select(Customer.id, Customer.name).where(Customer.tenant_id.in_(legacy_scope()))
+                select(Customer.id, Customer.name).where(Customer.tenant_id.in_(business_scope()))
             )
         ).all()
     )
@@ -498,7 +499,25 @@ def audit_item(event: AuditEvent, actor) -> dict:
         "object_id": event.object_id,
         "result": event.result,
         "source": source,
-        "details": details if financial(actor) else {},
+        "details": (
+            {
+                k: v
+                for k, v in details.items()
+                if k
+                not in (
+                    "key_id",
+                    "keys",
+                    "key_count",
+                    "active_keys",
+                    "explicit_keys",
+                    "wildcard_keys",
+                )
+            }
+            if actor.role == "finance" and actor.reports_open
+            else details
+        )
+        if financial(actor)
+        else {},
     }
 
 

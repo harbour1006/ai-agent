@@ -76,22 +76,23 @@ function Operation({ command: { action, tenant }, close }: { command: Command; c
   </Modal>
 }
 
-export default function Platform({showPermits = false}: {showPermits?: boolean}) {
+export default function Platform({showPermits = false, showTotals = false}: {showPermits?: boolean; showTotals?:boolean}) {
   const [target, setTarget] = useState<Tenant>()
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
   const [page,setPage] = useState(1)
   const [command,setCommand] = useState<Command>()
-  const totals = useQuery({queryKey:['platform','summary'], queryFn:({signal})=>api<{total:number;active:number;disabled:number}>('/api/platform/workspace',undefined,{signal})})
+  const totals = useQuery({queryKey:['platform','summary'], queryFn:({signal})=>api<{total:number;active:number;disabled:number;requests?:number|null;tokens?:number|null}>('/api/platform/workspace',undefined,{signal})})
   const params = new URLSearchParams({q:search,page:String(page),page_size:'10'})
   if (status) params.set('status',status)
   const list = useQuery({queryKey:['platform','list',search,status,page],queryFn:({signal})=>api<{items:Tenant[];total:number}>(`${base}?${params}`,undefined,{signal})})
   return <section className={styles.page}>
     <div className={styles.line}><div><h1>租户管理</h1>
-      {totals.data && <p>共 {totals.data.total} 个租户 · 已启用 {totals.data.active} · 已停用 {totals.data.disabled}</p>}</div>
+      {totals.data && <p>共 {totals.data.total} 个租户 · 已启用 {totals.data.active} · 已停用 {totals.data.disabled}</p>}
+      {showTotals && <p>全平台已记录请求：{totals.data?.requests ?? '不可用'} · Token 总量：{totals.data?.tokens ?? '不可用'}</p>}</div>
       <Button type="primary" icon={<PlusOutlined />} onClick={()=>setCommand({action:'create'})}>新建租户</Button>
     </div>
-    <Alert type="info" showIcon message={showPermits
+    <Alert type="info" showIcon message={showTotals ? '本机模拟经营，仅显示全平台合计。平台账号不能查看租户资金、企业或调用明细。' : showPermits
       ? '启用租户不会自动开放调用。仅获准企业的新签测试 Key 可调用本机假上游，不开放真实采购或资金业务。'
       : '启用仅允许登录和人员管理。企业与 Key 管理需另行授权，演练不开放模型调用与资金业务。'} />
     <div className={styles.filters}>

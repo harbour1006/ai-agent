@@ -3,15 +3,15 @@ import { Link, useLocation } from 'react-router-dom'
 import { Alert, Button, Empty, Tag } from 'antd'
 import { ArrowRightOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useQueryClient } from '@tanstack/react-query'
-import type { User } from './api'
-import { Session, useRead, type Model, type Summary } from './consoleApi'
+import { hasReports, type User } from './api'
+import { Session, useRead, type Balance, type Model, type Summary } from './consoleApi'
 import { Cash, KeyPicker, Read } from './ConsoleUI'
 import ConsoleKeys, {type KeySummary} from './ConsoleKeys'
 import { History, UsageRows } from './ConsoleUsage'
 import { Funds, Orders } from './ConsoleFunds'
 import s from './Console.module.css'
 
-function Home({data}: {data: Summary}) {
+function Home({data, financial}: {data: Summary; financial?: boolean}) {
   const empty = data.available?.startsWith('-') || /^0(?:\.0+)?$/.test(data.available)
   return <>
     <Cash data={data} />
@@ -19,15 +19,15 @@ function Home({data}: {data: Summary}) {
       {[
         ['今日已记录请求', data.today.requests, 'usage', '按发起日查看用量'],
         ['今日净消费（元）', data.today.net_consumption, 'funds', '按入账日查看流水'],
-        ['有效 Key', data.max_keys === null ? data.active_keys : `${data.active_keys} / ${data.max_keys}`, 'api-keys', data.self_service ? '自助管理已开启' : '由平台管理员管理'],
+        ['有效 Key', data.max_keys === null ? data.active_keys : `${data.active_keys} / ${data.max_keys}`, 'api-keys', data.self_service ? '自助管理已开启' : '由租户管理员管理'],
         ['可见模型', data.model_count ?? '暂不可用', 'models', '查看授权与售价'],
       ].map(([label, value, path, hint]) => <Link key={label} to={`/console/${path}`}>{label}<strong>{value}</strong><small>{hint} <ArrowRightOutlined /></small></Link>)}
     </section>
     <section className={s.card}>
       <div className={s.row}><h2>接入准备</h2><Link to="/console/guide">接入指引</Link><Link to="/console/orders">订单与充值</Link></div>
-      {!data.active_keys && <p>暂无有效 Key。{data.self_service ? <Link to="/console/api-keys">创建 Key</Link> : '请联系平台管理员签发。'}</p>}
+      {!data.active_keys && <p>暂无有效 Key。{data.self_service ? <Link to="/console/api-keys">创建 Key</Link> : financial ? '请联系租户管理员签发。' : '请联系平台管理员签发。'}</p>}
       {empty && <p>可用余额不足。{data.mock_enabled ? <Link to="/console/orders">前往模拟充值</Link> : '在线充值暂未开放，请联系平台。'}</p>}
-      {!data.model_count && <p>{data.model_count === 0 ? '暂无模型，请联系平台确认授权。' : '模型暂不可用，请稍后刷新。'}</p>}
+      {!data.model_count && <p>{data.model_count === 0 ? '暂无模型，请联系租户管理员确认授权。' : '模型暂不可用，请稍后刷新。'}</p>}
       {!!data.active_keys && !empty && !!data.model_count && <p>调用前请在模型页按 Key 核对可用范围。实际调用还受账户余额、请求速率与并发上限约束。</p>}
     </section>
     <section className={s.card}>
@@ -43,7 +43,7 @@ function Models() {
   return <section className={s.card}>
     <div className={s.filters}><KeyPicker active change={setKey} /></div>
     <p>{key ? '仅显示所选 Key 的权限。' : '汇总各有效 Key 可调用和客户已获授权的模型，不代表每把 Key 都能调用。'} 单价：元 / 百万 token。</p>
-    <Read query={query}>{({items}) => !items.length ? <Empty description="暂无模型，请联系平台确认授权。" /> : <div className={s.scroll}>
+    <Read query={query}>{({items}) => !items.length ? <Empty description="暂无模型，请联系租户管理员确认授权。" /> : <div className={s.scroll}>
       <table><thead><tr>{['对外模型 ID','使用状态','输入未命中','缓存命中','输出','默认输出上限'].map(x => <th key={x}>{x}</th>)}</tr></thead>
         <tbody>{items.map(m => <tr key={m.id}><td>{m.id}</td><td><Tag color={m.callable ? 'green' : 'blue'}>
           {m.callable ? key ? '此 Key 可调用' : '已有有效 Key 可调用' : m.grantable ? '已授权可申请，尚无 Key' : '当前不可调用'}</Tag></td>
@@ -88,16 +88,24 @@ function Guide() {
 }
 
 const pages: Record<string,string> = {'/console':'客户工作区', '/console/exercise-account':'测试账户', '/console/models':'模型与售价', '/console/api-keys':'API Key 管理', '/console/usage':'用量与消费', '/console/funds':'资金流水', '/console/orders':'订单与充值', '/console/guide':'接入指引'}
+function EnterpriseKeys() {
+  const query = useRead<KeySummary & {allowed_models: string[]; confirmed?: boolean}>('key-summary')
+  return <Read query={query}>{data => <ConsoleKeys data={data} financial directory grants={data.allowed_models ?? []} />}</Read>
+}
+
 function Content({user}: {user: User}) {
   const {pathname} = useLocation()
   const client = useQueryClient()
-  const overview = useRead<Summary>('overview', ['/console', '/console/orders', '/console/api-keys'].includes(pathname))
+  const tenantKeys = !!user.directory_open && !!user.funds_open && pathname === '/console/api-keys'
+  const overview = useRead<Summary>('overview', !tenantKeys && ['/console', '/console/orders', '/console/api-keys'].includes(pathname))
   return <div className={s.stack}>
     <div className={s.row}><div><h1>{pages[pathname]}</h1><p>{user.customer_name || user.customer_id} · 北京时间</p></div>
       <Button icon={<ReloadOutlined />} onClick={() => void client.invalidateQueries({queryKey: ['console']})}>刷新</Button></div>
-    {pathname === '/console/models' ? <Models /> : pathname === '/console/guide' ? <Guide /> : pathname === '/console/usage' ? <History />
+    {user.funds_open && <Alert type="info" showIcon message="仅限本机隔离模拟。企业余额由本企业所有账号共享，不涉及真实收款。" />}
+    {tenantKeys ? <EnterpriseKeys />
+      : pathname === '/console/models' ? <Models /> : pathname === '/console/guide' ? <Guide /> : pathname === '/console/usage' ? <History />
       : pathname === '/console/funds' ? <Funds /> : <Read query={overview}>{data => data.customer_id !== user.customer_id ? <Alert type="warning" message="登录身份已变化，请重新登录。" />
-        : pathname === '/console/orders' ? <Orders data={data} /> : pathname === '/console/api-keys' ? <ConsoleKeys data={data} /> : <Home data={data} />}</Read>}
+        : pathname === '/console/orders' ? <Orders data={data} /> : pathname === '/console/api-keys' ? <ConsoleKeys data={data} /> : <Home data={data} financial={user.funds_open} />}</Read>}
   </div>
 }
 type Exercise = {
@@ -131,22 +139,35 @@ function Enterprise({user}: {user: User}) {
   const {pathname} = useLocation()
   const client = useQueryClient()
   const directory = user.directory_open === true
+  const financial = user.funds_open === true
+  const cash = useRead<Balance & Pick<Summary,'mock_enabled'>>('balance', financial && (pathname === '/console' || pathname === '/console/orders'))
   const query = useRead<KeySummary & {allowed_models: string[]; confirmed?: boolean}>('key-summary',
     pathname === '/console' || pathname === '/console/api-keys')
   return <div className={s.stack}>
     <div className={s.row}><div><h1>{pages[pathname]}</h1><p>{user.customer_name || user.customer_id}</p></div>
       <Button icon={<ReloadOutlined />} onClick={() => void client.invalidateQueries({queryKey: ['console']})}>刷新</Button></div>
-    <Alert type="info" showIcon message={directory ? '仅限本机假上游演练。旧演练 Key 不可调用，正式资金和订单未开放。' : '演练 Key 仅验证授权，暂不可调用。资金、订单和用量尚未开放。'} />
-    {directory && pathname === '/console/exercise-account' ? <ExerciseAccount />
-      : directory && pathname === '/console/models' ? <Models />
+    <Alert type="info" showIcon message={financial ? '企业余额由本企业账号共享，仅限本机模拟，不涉及真实收款。' : directory ? '仅限本机假上游演练。旧演练 Key 不可调用，正式资金和订单未开放。' : '演练 Key 仅验证授权，暂不可调用。资金、订单和用量尚未开放。'} />
+    {financial && pathname === '/console' && <Read query={cash}>{value => <>
+      <Cash data={value} />
+      <div className={s.row}><Link to="/console/funds">查看资金流水</Link><Link to="/console/orders">订单与充值</Link></div>
+    </>}</Read>}
+    {financial && pathname === '/console/funds' ? <Funds />
+      : financial && pathname === '/console/orders' ? <Read query={cash}>{value => <>
+          <Cash data={value} />
+          <Orders data={{name: user.customer_name || user.customer_id || '', mock_enabled:value.mock_enabled}} />
+        </>}</Read>
+      : !financial && directory && pathname === '/console/exercise-account' ? <ExerciseAccount />
+      : (directory || user.business_open) && pathname === '/console/models' ? <Models />
       : <Read query={query}>{data => pathname === '/console/api-keys'
-        ? <ConsoleKeys data={data} directory={directory} grants={data.allowed_models ?? []} />
+        ? <ConsoleKeys data={data} directory={directory} financial={financial && directory} grants={user.business_open ? undefined : data.allowed_models ?? []} />
         : <section className={s.card}><h2>企业授权</h2>
           <p>企业 ID：{user.customer_id}</p>
           <p>同企业账号共享 Key 和限额。当前有效 Key {data.active_keys} 把，自助管理已{data.self_service ? '开启' : '关闭'}。</p>
-          {directory && <p>{data.confirmed ? '测试策略已复核' : '测试策略待复核，请联系租户管理员。'}</p>}
+          {financial && directory && <p>{data.confirmed ? '企业策略已复核' : '企业策略待复核，请联系租户管理员。'}</p>}
+          {!financial && directory && <p>{data.confirmed ? '测试策略已复核' : '测试策略待复核，请联系租户管理员。'}</p>}
           <div className={s.row}><Link to="/console/api-keys">查看企业 Key</Link>
-            {directory && <><Link to="/console/models">核对模型与售价</Link><Link to="/console/exercise-account">核对测试扣费</Link></>}
+            {(directory || user.business_open) && <Link to="/console/models">核对模型与售价</Link>}
+            {!financial && directory && <Link to="/console/exercise-account">核对测试扣费</Link>}
           </div>
         </section>}
       </Read>}
@@ -155,6 +176,6 @@ function Enterprise({user}: {user: User}) {
 
 export default function Console({user}: {user: User}) {
   return user.role === 'customer' ? <Session.Provider value={user}>
-    {user.enterprise_open && !user.business_open ? <Enterprise user={user} /> : <Content user={user} />}
+    {(user.enterprise_open || user.business_open) && !hasReports(user) ? <Enterprise user={user} /> : <Content user={user} />}
   </Session.Provider> : null
 }

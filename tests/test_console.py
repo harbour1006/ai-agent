@@ -371,6 +371,7 @@ def test_policy_upgrade(db):
     config.attributes["verify_mt_copy"] = self_mapping
     config.attributes["verify_mt_b"] = self_mapping
     config.attributes["verify_mt_cd"] = self_mapping
+    config.attributes["verify_mt_ef"] = self_mapping
     command.downgrade(config, "0008")
     try:
         issued = db.legacy_key()

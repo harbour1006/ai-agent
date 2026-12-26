@@ -8,7 +8,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from app.core.margin import margin_report
+from app.core.margin import BEIJING, margin_report
 from app.core.passwords import hash_password
 from app.db.models import AuditEvent, ReconciliationFinding, ReconciliationRun, UsageRecord, User
 from tests.mt_seed import SELF
@@ -301,7 +301,7 @@ def test_snapshot_and_audit_permissions(gateway_factory, db):
         )
         # Date range above is invalid (over 90 days); use today's window.
         assert finance_audit.status_code == 400
-        today = datetime.now(UTC).date().isoformat()
+        today = datetime.now(BEIJING).date().isoformat()
         finance_audit = finance.get(AUDIT, params={"date_from": today, "date_to": today}).json()
         actions = {item["action"] for item in finance_audit["items"]}
         assert actions == {"upstream.snapshot", "balance.credit"}
@@ -407,7 +407,7 @@ def test_upload_reconciliation_review_and_rbac(gateway_factory, db):
         assert len(reviewed["reviews"]) == 2 and reviewed["review"]["conclusion"] == "no_adjustment"
         assert db.balance(key.customer_id).balance_micro >= 0
         # Audit distinguishes web and old unknown source.
-        today = datetime.now(UTC).date().isoformat()
+        today = datetime.now(BEIJING).date().isoformat()
         audits = finance.get(AUDIT, params={"date_from": today, "date_to": today}).json()
         assert any(
             a["action"] == "reconcile.review" and a["source"] == "web" for a in audits["items"]
@@ -507,8 +507,6 @@ def test_operations_net_sale_revenue_and_reversal(gateway_factory, db):
     charge = next(e for e in db.ledger(key.customer_id) if e.entry_type == "charge")
     today = datetime.now(UTC).date()
     # Use the actual Beijing date containing the just-inserted usage.
-    from app.core.margin import BEIJING
-
     day = datetime.now(BEIJING).date().isoformat()
     with httpx.Client(base_url=gw.url) as finance:
         login(finance, make_user(db, "finance", "fin")[0])

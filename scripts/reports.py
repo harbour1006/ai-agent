@@ -98,7 +98,12 @@ async def run_report(
         _margin(report)
         return 0
 
-    if settings.model_config_source == "database":
+    from app.core.tenancy import operating_owner
+
+    if operating_owner.get():
+        if args.account != "default":
+            raise ValueError("unknown account")
+    elif settings.model_config_source == "database":
         from app.core.catalog import ACCOUNT, CHANNEL
         from app.db.models import ModelChannel
 

@@ -50,11 +50,35 @@ def _view(order: TopupOrder) -> dict:
     }
 
 
+async def principal_for(request, permission):
+    from app.core.directory import authenticate
+    from app.core.tenancy import binding
+    from app.db.models import FundsGrant
+
+    principal = await authenticate(request, request.app.state.proxy)
+    runtime = request.app.state.operating
+    if principal.tenant_id:
+        if not runtime:
+            raise GatewayError(403, "无权操作", "permission_error", "forbidden")
+        async with runtime.primary() as db:
+            grant = await db.get(FundsGrant, principal.customer_id)
+            if (
+                not grant
+                or grant.tenant_id != principal.tenant_id
+                or not getattr(grant, permission)
+            ):
+                raise GatewayError(403, "无权操作", "permission_error", "forbidden")
+    return principal, principal.tenant_id or binding()
+
+
 @router.post("/v1/topups")
 async def create(request: Request, body: Amount) -> JSONResponse:
     ctx = request.app.state.proxy
-    principal = await ctx.authenticator.authenticate(request.headers)
-    order = await request.app.state.payments.create(
+    principal, owner = await principal_for(request, "allow_topup")
+    payments = request.app.state.payments
+    if request.app.state.operating:
+        payments = payments.current(owner)
+    order = await payments.create(
         principal.customer_id, principal.key_id, body.amount, request.headers.get("idempotency-key")
     )
     return JSONResponse(
@@ -65,13 +89,18 @@ async def create(request: Request, body: Amount) -> JSONResponse:
 
 @router.get("/v1/topups/{order_id}")
 async def get(request: Request, order_id: UUID) -> dict:
-    principal = await request.app.state.proxy.authenticator.authenticate(request.headers)
-    return _view(await request.app.state.payments.get(order_id, principal.customer_id))
+    principal, owner = await principal_for(request, "allow_topup")
+    service = request.app.state.payments
+    if request.app.state.operating:
+        service = await service.original(order_id, owner, principal.customer_id)
+        if service.owner != owner:
+            raise GatewayError(404, "订单不可用", "invalid_request_error", "order_not_found")
+    return _view(await service.get(order_id, principal.customer_id))
 
 
 @router.get("/v1/balance")
 async def balance(request: Request) -> dict:
-    principal = await request.app.state.proxy.authenticator.authenticate(request.headers)
+    principal, _ = await principal_for(request, "allow_balance")
     view = await request.app.state.balances.balance(principal.customer_id)
     amounts = {
         key: f"{Decimal(getattr(view, key + '_micro')) / 1000000:.6f}"
@@ -107,14 +136,22 @@ async def act(request: Request, order_id: UUID, action: str) -> dict:
     from app.core.tenancy import verified
 
     async with request.app.state.sessions() as db:
-        if not await verified(db):
+        if not request.app.state.operating and not await verified(db):
             raise GatewayError(403, "不可用", "permission_error", "forbidden")
     ctx = request.app.state.proxy
     payments: Payments = request.app.state.payments
     supplied = request.headers.get("x-checkout-token", "").encode()
     if not hmac.compare_digest(supplied, _token(ctx.settings, order_id).encode()):
         raise GatewayError(403, "Invalid checkout link.", "invalid_request_error", "invalid_link")
-    order = await payments.get(order_id)
+    if request.app.state.operating:
+        payments = await payments.original(order_id)
+        async with payments.sessions() as db:
+            if not await db.scalar(payments.scope()):
+                raise GatewayError(403, "不可用", "permission_error", "forbidden")
+            order = await payments.get(order_id)
+            await payments._active(db, order.customer_id)
+    else:
+        order = await payments.get(order_id)
     if order.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC):
         raise GatewayError(410, "Expired checkout link.", "invalid_request_error", "expired_link")
     if action == "cancel":

@@ -49,7 +49,7 @@ function choice(name:string,title:string,options:Record<string,string>) {
   </select>
 }
 const dates = {ledger:'记账',holds:'创建',orders:'创建','payment-callbacks':'接收'}
-function List<T>({resource,params={},row}:{resource:Resource;params?:Record<string,string>;row:(item:T)=>ReactNode}) {
+function List<T>({resource,params={},row,allowRequest=false}:{resource:Resource;allowRequest?:boolean;params?:Record<string,string>;row:(item:T)=>ReactNode}) {
   const [page,setPage] = useState(1)
   const [filters,setFilters] = useState<Record<string,string>>({})
   const [invalid,setInvalid] = useState(false)
@@ -74,7 +74,7 @@ function List<T>({resource,params={},row}:{resource:Resource;params?:Record<stri
       {!history && <><Input name="q" aria-label="客户名称或 ID" placeholder="客户名称或 ID" maxLength={200} />{choice('status','客户状态',accounts)}</>}
       {history && !callbacks && !params.customer_id && <Input name="customer_id" aria-label="客户 ID" placeholder="客户 ID" />}
       {resource==='ledger' && <>{choice('entry_type','流水类型',types)}<Input name="entry_id" aria-label="流水 ID" placeholder="流水 ID" /></>}
-      {(resource==='ledger' || resource==='holds') && <Input name="request_id" aria-label="内部请求 ID" placeholder="内部请求 ID" />}
+      {allowRequest && (resource==='ledger' || resource==='holds') && <Input name="request_id" aria-label="内部请求 ID" placeholder="内部请求 ID" />}
       {resource==='holds' && choice('status','冻结状态',holds)}
       {resource==='orders' && choice('status','订单状态',statuses)}
       {(resource==='ledger' || resource==='orders' || (callbacks && !params.order_id && !params.unlinked)) && <Input name="order_id" aria-label="订单 ID" placeholder="订单 ID" />}
@@ -102,17 +102,17 @@ function Ledger({entry:e,finance,mock,reverse,detail=false}:{entry:Entry;finance
     </div>
     <div>流水 ID：{detail ? e.id : <Link to={link(e.id)}>{e.id}</Link>}</div>
     {!reverse && !detail && <Link to={accountUrl(e.customer_id)}>客户：{e.customer_id}</Link>}
-    {e.request_id && <div>内部请求 ID：{e.request_id}</div>}
+    {finance && e.request_id && <div>内部请求 ID：{e.request_id}</div>}
     {e.order_id && <div>订单：{mock ? <Link to={orderUrl(e.order_id)}>{e.order_id}</Link> : e.order_id}</div>}
     {e.reverses_entry_id && <div>原流水：<Link to={link(e.reverses_entry_id)}>{e.reverses_entry_id}</Link></div>}
     {e.reversed_by && <div>已冲正：<Link to={link(e.reversed_by)}>{e.reversed_by}</Link></div>}
     {finance && <small>原因：{e.reason || '—'} · 操作人：{e.operator || '未知'} · 来源：{!e.source || e.source==='unknown' ? '未知' : e.source}</small>}
   </article>
 }
-function HoldRow({item:h}:{item:Hold}) {
+function HoldRow({item:h,finance}:{item:Hold;finance:boolean}) {
   return <article className={s.record}>
-    <div className={s.line}><strong>{holds[h.status]}</strong><b>{h.amount}</b>{h.status==='held' && <Tag color="orange">{h.recovery==='pending' ? '待重放' : '恢复状态未知'}</Tag>}</div>
-    <div>内部请求 ID：{h.request_id}</div><Link to={accountUrl(h.customer_id)}>客户：{h.customer_id}</Link>
+    <div className={s.line}><strong>{holds[h.status]}</strong><b>{h.amount}</b>{finance && h.status==='held' && <Tag color="orange">{h.recovery==='pending' ? '待重放' : '恢复状态未知'}</Tag>}</div>
+    {finance && h.request_id && <div>内部请求 ID：{h.request_id}</div>}<Link to={accountUrl(h.customer_id)}>客户：{h.customer_id}</Link>
     <small>创建 {time(h.created_at)} · 关闭 {time(h.closed_at)}</small>
   </article>
 }
@@ -160,9 +160,9 @@ function History({finance,mock,id,render}:{finance:boolean;mock:boolean;id?:stri
       <div className={s.line}><Link to={accountUrl(a.customer_id)}><strong>{a.name}</strong></Link><Status value={a.status}/><small>{a.customer_id}</small></div>
       <Amounts row={a}/>{a.balance===null && <Alert type="warning" message="账户缺失，请核查"/>}
     </article>}/>}]:[]),
-    {key:'ledger',label:'资金流水',children:<List<Entry> resource="ledger" params={params} row={render ?? (e=><Ledger key={e.id} entry={e} finance={finance} mock={mock}/>)} />},
+    {key:'ledger',label:'资金流水',children:<List<Entry> resource="ledger" allowRequest={finance} params={params} row={render ?? (e=><Ledger key={e.id} entry={e} finance={finance} mock={mock}/>)} />},
     {key:'holds',label:'冻结记录',children:<><small>已结算不一定产生扣费；选择冻结中且不填日期可查询全部当前冻结。</small>
-      <List<Hold> resource="holds" params={params} row={h=><HoldRow key={h.request_id} item={h}/>}/></>},
+      <List<Hold> resource="holds" allowRequest={finance} params={params} row={h=><HoldRow key={h.request_id || `${h.customer_id}:${h.created_at}`} item={h} finance={finance}/>}/></>},
   ]}/>
 }
 
@@ -186,7 +186,7 @@ function callbacks(params?:Record<string,string>) {
     {c.order_id ? <><Link to={orderUrl(c.order_id)}>订单：{c.order_id}</Link><small>事件 {c.event_id || '—'} · 交易 {c.transaction_id || '—'}</small></> : '未关联订单'}
   </article>}/>
 }
-function Orders({id,finance}:{id:string;finance:boolean}) {
+function Orders({id,finance,legacy}:{id:string;finance:boolean;legacy:boolean}) {
   const order=useRead<Order>(`orders/${encodeURIComponent(id)}`,!!id)
   if (id) return <>
     <Link to={orders}>返回订单列表</Link>
@@ -197,7 +197,8 @@ function Orders({id,finance}:{id:string;finance:boolean}) {
   </>
   return <Tabs items={[
     {key:'orders',label:'订单列表',children:<List<Order> resource="orders" row={o=><OrderRow key={o.id} order={o} finance={finance}/>}/>},
-    ...(finance ? [{key:'notifications',label:'支付通知',children:callbacks()},{key:'unlinked',label:'未关联通知',children:callbacks({unlinked:'true'})}]:[]),
+    ...(finance ? [{key:'notifications',label:'支付通知',children:callbacks()}]:[]),
+    ...(finance && legacy ? [{key:'unlinked',label:'未关联通知',children:callbacks({unlinked:'true'})}]:[]),
   ]}/>
 }
 export default function Funds({user,orders:showOrders}:{user:User;orders:boolean}) {
@@ -214,7 +215,7 @@ export default function Funds({user,orders:showOrders}:{user:User;orders:boolean
       <Button className={s.refresh} icon={<ReloadOutlined/>} loading={env.isFetching} onClick={()=>void client.invalidateQueries({queryKey:['operations','funds']})}>刷新</Button></div>
     {env.isError ? <Failure error={env.error} retry={env.refetch}/> : enabled===undefined ? <Spin/> : <>
       <Alert showIcon type={enabled?'warning':'info'} message={enabled ? '隔离演示环境 · 模拟，不涉及真实资金' : '模拟支付未启用'} />
-      {showOrders ? enabled && <Orders key={id} id={id} finance={finance}/> : id ?
+      {showOrders ? enabled && <Orders key={id} id={id} finance={finance} legacy={user.funds_open === undefined}/> : id ?
         <Wallet key={`${id}:${entry}`} id={id} entryId={entry} finance={finance}/> : <History finance={finance} mock={enabled}/>}
     </>}
   </div>

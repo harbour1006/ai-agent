@@ -75,9 +75,9 @@ async def list_audit(
     object_type: str | None = None,
     object_id: str | None = None,
 ) -> Sequence[AuditEvent]:
-    from app.core.tenancy import verified
+    from app.core.tenancy import operating_owner, verified
 
-    owner = await verified(session)
+    owner = operating_owner.get() or await verified(session)
     if not owner:
         return []
     query = select(AuditEvent).where(AuditEvent.identity_scope == str(owner))

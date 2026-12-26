@@ -4,11 +4,12 @@ import { useSearchParams } from 'react-router-dom'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Checkbox, Empty, Form, Input, InputNumber, Modal, Pagination, Select, Spin, Tag } from 'antd'
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
-import { api, ApiError, expiredEvent, type User } from './api'
+import { api, ApiError, expiredEvent, hasReports, type User } from './api'
 import s from './ApiKeys.module.css'
 
 type Customer = { id: string; name: string; status?: string }
 type KeyRow = {
+  ef_callable?: boolean
   exercise_callable?: boolean
   id: string; name: string; customer_id: string; customer_name: string; customer_status: string
   masked_key: string; status: 'active' | 'revoked'; allowed_models: string[]; version: string
@@ -161,6 +162,7 @@ function KeyUsage({ userId, row }: { userId: string; row: KeyRow }) {
 
 function Keys({ user }: { user: User }) {
   const exercise = user.enterprise_open && !user.business_open
+  const financial = exercise && user.directory_open && user.funds_open
   const [params, setParams] = useSearchParams()
   const raw = params.get('customer_id') ?? ''
   const customerId = uuid.test(raw) ? raw : undefined
@@ -236,7 +238,7 @@ function Keys({ user }: { user: User }) {
     } finally { requestId.current = ''; setBusy(false) }
   }
   return <section className={s.page}>
-    <div className={s.heading}><div><h1>API Key 管理</h1><p>{user.directory_open ? '新签测试 Key 仅供本机假上游核价。旧演练 Key 仍占名额，但不能调用。' : exercise ? '演练 Key 仅验证授权，暂不可调用。' : '管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。'}</p></div>
+    <div className={s.heading}><div><h1>API Key 管理</h1><p>{financial ? '新签企业 Key 可按复核策略消费。余额查询和模拟充值订单须单独授权，旧演练 Key 不可用。' : user.directory_open ? '新签测试 Key 仅供本机假上游核价。旧演练 Key 仍占名额，但不能调用。' : exercise ? '演练 Key 仅验证授权，暂不可调用。' : '管理客户的模型调用凭据。未吊销不代表可调用，还需核对客户状态、模型权限和余额。'}</p></div>
       <Button type="primary" icon={<PlusOutlined />} disabled={disabled} onClick={() => setAction({ kind: 'issue' })}>签发 Key</Button></div>
     {notice && <Alert type="warning" showIcon message={notice} closable onClose={() => setNotice('')} />}
     <div className={s.panel}>
@@ -257,12 +259,13 @@ function Keys({ user }: { user: User }) {
             <tbody>{list.data.items.map(row => <tr key={row.id}>
               <td><strong>{row.name}</strong> <code>{row.masked_key}</code><div>{row.customer_name} {row.customer_status !== 'active' && <Tag>客户已停用</Tag>}</div><small>{row.id}</small></td>
               <td><Tag color={row.status === 'active' ? 'blue' : 'default'}>{row.status === 'active' ? '未吊销' : '已吊销'}</Tag>
-                {user.directory_open && <Tag>{row.exercise_callable ? '本机测试用途' : '旧演练用途 · 不可调用'}</Tag>}
+                {financial && <Tag>{row.ef_callable ? '企业消费用途' : '旧演练用途 · 不可调用'}</Tag>}
+                {!financial && user.directory_open && <Tag>{row.exercise_callable ? '本机测试用途' : '旧演练用途 · 不可调用'}</Tag>}
                 <div>{row.allowed_models.includes('*') ? '全部当前及未来模型' : !row.allowed_models.length ? '禁用全部模型' : unique(row.allowed_models).map(m =>
                   <span key={m} className={s.model}>{m}{options.data && !options.isError && !models.some(v => v.toLowerCase() === m.toLowerCase()) && '（不可用）'}</span>)}</div></td>
               <td>RPM {row.rpm_limit}<br />并发 {row.concurrency_limit}</td>
               <td className={s.times}>创建 {time(row.created_at)}<br />最近使用 {time(row.last_used_at)}<br />吊销 {time(row.revoked_at)}</td>
-              <td>{!exercise && <Button type="link" onClick={() => setAction({ kind: 'usage', row })}>用量</Button>}
+              <td>{(hasReports(user) || (!exercise && user.reports_open === undefined)) && <Button type="link" onClick={() => setAction({ kind: 'usage', row })}>用量</Button>}
                 {row.status === 'active' && <><Button type="link" disabled={row.customer_status !== 'active'} onClick={() => setAction({ kind: 'edit', row })}>编辑</Button>
                   <Button type="link" danger onClick={() => setAction({ kind: 'revoke', row })}>吊销</Button></>}</td>
             </tr>)}</tbody></table>}
@@ -272,7 +275,7 @@ function Keys({ user }: { user: User }) {
     </div>
     {action && <Modal open title={{ issue: '签发 Key', edit: '编辑 Key', revoke: '吊销 Key', usage: 'Key 用量' }[action.kind]}
       onCancel={close} closable={!busy} keyboard={!busy} maskClosable={false} footer={null}>
-      {exercise && <Alert type="info" message={user.directory_open ? '请先保存企业策略完成复核。仅获准企业可使用测试 Key，编辑旧 Key 不会更改用途。' : '仅验证授权，暂不可调用。'} />}
+      {exercise && <Alert type="info" message={financial ? '请先复核企业策略。新签企业 Key 的资金权限由租户管理员单独授权。' : user.directory_open ? '请先保存企业策略完成复核。仅获准企业可使用测试 Key，编辑旧 Key 不会更改用途。' : '仅验证授权，暂不可调用。'} />}
       {error && <Alert type="error" message={error} />}
       {action.kind === 'usage' ? <KeyUsage userId={user.id} row={action.row} /> : action.kind === 'revoke' ? <>
         <Subject row={action.row} /><Alert type="warning" showIcon message="吊销后立即拒绝新请求，且不可恢复。" />
@@ -282,7 +285,7 @@ function Keys({ user }: { user: User }) {
         action.kind === 'issue' && disabled ? <Alert type="warning" message="客户已停用，无法签发" /> :
         <Editor user={user} row={action.kind === 'edit' ? action.row : undefined} customer={customer.data} models={models} busy={busy} save={save} />}
     </Modal>}
-    {secret && <Secret directory={user.directory_open} exercise={exercise} value={secret} close={close} />}
+    {secret && <Secret financial={financial} directory={user.directory_open} exercise={exercise} value={secret} close={close} />}
   </section>
 }
 

@@ -252,7 +252,7 @@ function BalanceView({ user }: { user: User }) {
           <div className={s.stack}>
             <div className={s.row}>
               <h2>估算与上限提示</h2>
-              <small>生成时间 {time(data.generated_at)} · 账号 {data.account} · 仅财务管理员与超级管理员可见</small>
+              <small>生成时间 {time(data.generated_at)} · {user.reports_open ? '本租户已核实采购账号' : `账号 ${data.account}`} · 仅财务管理员与超级管理员可见</small>
             </div>
             <Alert showIcon type="warning" message="估算值，非官方实时余额"
               description={<div>仅为基于人工快照与本地估算成本的参考值，不写回上游余额，也不会自动调账或停服。充值或校准后请录入新快照，旧快照不会修改或删除。</div>} />
@@ -327,7 +327,7 @@ function BalanceView({ user }: { user: User }) {
       ]}>
       <div className={s.stack}>
         <dl className={s.summaryList}>
-          <div><dt>上游账号</dt><dd>{data?.account ?? 'default'}</dd></div>
+          <div><dt>上游账号</dt><dd>{user.reports_open ? '本租户已核实采购账号' : data?.account ?? 'default'}</dd></div>
           <div><dt>余额（元）</dt><dd>{draft.amount}</dd></div>
           <div><dt>观测时间（北京时间）</dt><dd>{draft.observed_at ? time(draft.observed_at) : '当前时间（服务端确定）'}</dd></div>
         </dl>

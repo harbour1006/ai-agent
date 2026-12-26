@@ -6,6 +6,7 @@ import { useSubmit, type Key } from './consoleApi'
 import s from './Console.module.css'
 
 type Policy = {
+  allow_balance?: boolean; allow_topup?: boolean
   confirmed?: boolean; configured: boolean; revision: number; self_service: boolean; allowed_models: string[]
   rpm_limit: number | null; concurrency_limit: number | null; max_keys: number | null
   active_keys: number; available_models: string[]; keys: Pick<Key, 'id'|'name'|'rpm_limit'|'concurrency_limit'|'allowed_models'>[]
@@ -15,7 +16,9 @@ const fields = Object.keys(limits) as (keyof typeof limits)[]
 const names = (ids: string[]) => ids.join('、') || '无'
 const norm = (id: string) => id.toLowerCase()
 
-function Editor({policy: p, path, name, close}: {policy: Policy; path: string; name: string; close: (saved?: boolean) => void}) {
+function Editor({policy: p, path, name, close, financial}: {policy: Policy; financial: boolean; path: string; name: string; close: (saved?: boolean) => void}) {
+  const [balance, setBalance] = useState(p.allow_balance === true)
+  const [topup, setTopup] = useState(p.allow_topup === true)
   const [self, setSelf] = useState(p.self_service)
   const [models, setModels] = useState(p.allowed_models)
   const [values, setValues] = useState({rpm_limit: p.rpm_limit ?? 60, concurrency_limit: p.concurrency_limit ?? 5, max_keys: p.max_keys ?? 3})
@@ -40,7 +43,7 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
   function save() {
     if (invalid) return
     if (!confirm) return setConfirm(true)
-    void submit(path, {revision: p.revision, self_service: self, allowed_models: models, ...values, reason: reason.trim(), confirmed: true}, () => close(true))
+    void submit(path, {revision: p.revision, self_service: self, allowed_models: models, ...values, ...(financial && {allow_balance: balance, allow_topup: topup}), reason: reason.trim(), confirmed: true}, () => close(true))
   }
   return <Modal open title={`${confirm ? '确认变更' : '编辑授权策略'} · ${name}`} onCancel={() => close()} onOk={save}
     okText={confirm ? '确认保存策略' : '预览变更'} okButtonProps={{disabled: invalid}} confirmLoading={busy}
@@ -48,6 +51,12 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
     <div className={s.stack}>
       {!confirm && <>
         <Checkbox checked={self} onChange={e => setSelf(e.target.checked)}>允许同一客户所有账号自助创建及吊销 Key</Checkbox>
+        {financial && <>
+          <strong>企业 Key 资金权限</strong>
+          <Checkbox checked={balance} onChange={e => setBalance(e.target.checked)}>允许 Key 查询企业余额</Checkbox>
+          <Checkbox checked={topup} onChange={e => setTopup(e.target.checked)}>允许 Key 创建和查询模拟充值订单</Checkbox>
+          <p>两项默认关闭，可独立授权。仅影响本企业符合条件的 Key，不影响网页账户权限，不涉及真实收款。</p>
+        </>}
         <div className={s.row}>{fields.map(f => <label key={f}>{limits[f]}<br />
           <InputNumber aria-label={limits[f]} value={values[f] || null} onChange={n => setValues({...values, [f]: n ?? 0})} /></label>)}</div>
         <strong>授权模型（至少一个）</strong>
@@ -60,6 +69,10 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
       {confirm && <>
         <div>自助管理：{p.self_service ? '开启' : '关闭'} → {self ? '开启' : '关闭'}</div>
         {fields.map(f => <div key={f}>{limits[f]}：{p.configured ? p[f] : '未配置'} → {values[f]}</div>)}
+        {financial && <>
+          <div>Key 查询余额：{p.allow_balance ? '允许' : '关闭'} → {balance ? '允许' : '关闭'}</div>
+          <div>Key 模拟充值订单：{p.allow_topup ? '允许' : '关闭'} → {topup ? '允许' : '关闭'}</div>
+        </>}
         <div>授权：{names(p.allowed_models)} → {names(models)}</div>
         <div>当前可用授权：{names(models.filter(m => available.has(norm(m))))}</div>
         <div>原因：{reason}</div>
@@ -74,6 +87,7 @@ function Editor({policy: p, path, name, close}: {policy: Policy; path: string; n
 }
 
 export default function AccessPolicy({user, customer}: {user: User; customer: {id: string; name: string}}) {
+  const financial = !!user.directory_open && !!user.funds_open && !user.business_open
   const [edit, setEdit] = useState<Policy>()
   const [saved, setSaved] = useState(false)
   const path = `/api/admin/customers/${customer.id}/access-policy`
@@ -88,11 +102,15 @@ export default function AccessPolicy({user, customer}: {user: User; customer: {i
     </div>
     {query.isPending ? <Spin /> : query.isError || !p?.keys ? <p>授权策略暂不可用，请刷新策略。</p> : <>
       {saved && <Alert type="success" message="策略已保存" showIcon />}
-      {user.directory_open && <Alert type={p.confirmed ? 'info':'warning'} showIcon message={p.confirmed ? '测试策略已复核，旧演练 Key 仍不可调用。' : '测试策略待复核。请由租户管理员点击「编辑授权策略」，勾选模型并填写变更原因，再点「预览变更 → 确认保存策略」。保存后再签发测试 Key。'} />}
+      {financial && <>
+        <Alert type={p.confirmed ? 'info':'warning'} showIcon message={p.confirmed ? '企业策略已复核。请新签企业 Key，旧演练 Key 不可用于消费或资金操作。' : '企业策略待复核。请由租户管理员编辑授权策略、预览并确认保存后再签发企业 Key。'} />
+        <p>Key 查询余额：{p.allow_balance ? '允许' : '关闭'} · Key 模拟充值订单：{p.allow_topup ? '允许' : '关闭'}</p>
+      </>}
+      {user.directory_open && !financial && <Alert type={p.confirmed ? 'info':'warning'} showIcon message={p.confirmed ? '测试策略已复核，旧演练 Key 仍不可调用。' : '测试策略待复核。请由租户管理员点击「编辑授权策略」，勾选模型并填写变更原因，再点「预览变更 → 确认保存策略」。保存后再签发测试 Key。'} />}
       {!p.configured ? <p>{user.directory_open ? '未配置策略 · 客户自助关闭。' : '未配置策略 · 客户自助关闭，保留原有签发规则。'}</p> : <>
         <p>自助管理已{p.self_service ? '开启' : '关闭'} · 有效 Key {p.active_keys} / {p.max_keys} · 总 RPM {p.rpm_limit} · 总并发 {p.concurrency_limit}</p>
         <p>授权模型：{names(p.allowed_models)}</p></>}
     </>}
-    {edit && <Editor path={path} name={customer.name} policy={edit} close={done => { setEdit(undefined); setSaved(!!done) }} key={edit.revision} />}
+    {edit && <Editor financial={financial} path={path} name={customer.name} policy={edit} close={done => { setEdit(undefined); setSaved(!!done) }} key={edit.revision} />}
   </section>
 }
