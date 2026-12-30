@@ -1,0 +1,33 @@
+# Compose 2.24.4+; only a PG client is owned by this project.
+services:
+  db: !override
+    image: ${PG:?}
+    pull_policy: never
+    user: ${LOCAL_USER:?}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    labels: {opc.owner: '${OWNER:?}'}
+    networks: [data]
+    entrypoint: [sleep, infinity]
+    environment:
+      PGHOST: pgexternal
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /client/ca.crt
+      PGPASSFILE: /client/pass
+      PGCONNECT_TIMEOUT: '4'
+    volumes: ['./client:/client:ro']
+    tmpfs: [/tmp, /var/lib/postgresql/data]
+  api:
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/private/ca.crt
+  init:
+    environment:
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/private/ca.crt
+networks:
+  data: !override
+    external: true
+    name: ${OWNER:?}_provider
+volumes: !reset {}

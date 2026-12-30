@@ -102,6 +102,10 @@ def snapshot(db):
 
 
 def test_backup_restore(dedicated_cluster, ef, db, fake_upstream, tmp_path, monkeypatch):
+    exercise_restore(dedicated_cluster, ef, db, fake_upstream, tmp_path, monkeypatch)
+
+
+def exercise_restore(dedicated_cluster, ef, db, fake_upstream, tmp_path, monkeypatch, bundle=None):
     url = dedicated_cluster
     assert db.url == str(url)
     gw, rt, a, b, _, _, u, _, w, z, cid, second, other, ka, kb, _ = ef
@@ -180,6 +184,8 @@ def test_backup_restore(dedicated_cluster, ef, db, fake_upstream, tmp_path, monk
     args = ["-h", url.host, "-p", str(url.port), "-U", url.username, "-w"]
     env = {k: os.environ[k] for k in ("PATH", "PGPASSWORD") if k in os.environ}
     subprocess.run(["pg_dump", *args, "-Fc", "-f", archive, url.database], check=True, env=env)
+    if bundle is not None:
+        archive, dest = bundle(archive, dest, args, env, url.database)
     subprocess.run(["createdb", *args, "-T", "template0", restored.database], check=True, env=env)
     subprocess.run(
         ["pg_restore", *args, "-1", "-d", restored.database, archive], check=True, env=env
